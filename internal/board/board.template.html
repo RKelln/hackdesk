@@ -190,7 +190,7 @@ $('suggest').onclick = () => {
   el.querySelectorAll('[data-from]').forEach(b => b.onclick = () => { op({ type: 'merge', id: b.dataset.from, team: b.dataset.into }); render(); refreshWt(); b.parentElement.append(' recorded'); b.remove(); });
   $('undo').onclick = () => { for (const f of Object.keys(S.merged)) op({ type: 'unmerge', id: f }); render(); refreshWt(); el.hidden = true; };
 };
-$('wb').innerHTML = '<option value="">No preference</option>' + [...new Set(teams.map(t => t.brief).filter(Boolean))].map(b => `<option>${esc(b)}</option>`).join('');
+$('wb').innerHTML = '<option value="">No preference</option>' + [...new Set(teams.flatMap(t => (t.brief || '').split(' / ')).filter(Boolean))].map(b => `<option>${esc(b)}</option>`).join('');
 const refreshWt = () => { $('wt').innerHTML = '<option value="">No, find one for them</option>' + mergedView(teams, S.merged).map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join(''); };
 $('wadd').onclick = () => {
   const name = $('wn').value.trim(); if (!name) { $('wn').focus(); return; }
