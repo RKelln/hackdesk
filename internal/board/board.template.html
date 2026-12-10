@@ -64,7 +64,11 @@
   .big { font-weight: 700; font-size: 1.5em; }
   .told { font-size: 1.4em; padding: 10px 14px; margin: 8px 0; background: var(--okbg); border: 2px solid var(--ok); border-radius: 8px; }
   .told:empty { display: none; }
-  .told .big { font-size: 2.4em; }
+  .told .big { font-size: 2.4em; line-height: 1.1; margin: 2px 0; }
+  .told .who { font-size: .8em; color: #333; padding-right: 5.5em; }
+  .told .theme { font-size: .8em; color: #333; }
+  .told { position: relative; }
+  .told .dismiss { position: absolute; top: 8px; right: 8px; min-height: 36px; padding: 2px 12px; font-size: .6em; }
   body.locked > *:not(#lock) { display: none; }
   #lock { max-width: 36em; margin: 3em auto; }
   #lock input[type=password], #lock input[type=text] { font: inherit; padding: 8px; width: 100%; margin: 8px 0; }
@@ -145,7 +149,7 @@ const save = () => { if (SERVER) { sync(); return; } try { localStorage.setItem(
 const teamOf = id => teams.find(t => t.members.includes(id));
 const tLabel = id => { const t = teams.find(t => t.id === id); return t ? t.label : id; };
 const tBrief = id => { const t = teams.find(t => t.id === id); return t && t.brief ? t.brief : ''; };
-const tell = (name, id) => { $('told').innerHTML = `${esc(name)} <span class="arrow">→</span> <span class="big">${esc(tLabel(id))}</span>${tBrief(id) ? ' <small>' + esc(tBrief(id)) + '</small>' : ''}`; };
+const tell = (name, id) => { $('told').innerHTML = `<div class="who">${esc(name)} is checked in. Send them to:</div><div class="big">${esc(tLabel(id))}</div>${tBrief(id) ? '<div class="theme">' + esc(tBrief(id)) + '</div>' : ''}<button class="dismiss" id="told-x" aria-label="Clear this message">Done</button>`; $('told-x').onclick = () => { $('told').innerHTML = ''; }; };
 const finalTeam = id => { for (let i = 0; i < 100 && S.merged[id]; i++) id = S.merged[id]; return id; };
 
 function render() {
@@ -181,7 +185,7 @@ function search() {
   document.querySelectorAll('[data-in]').forEach(b => b.onclick = () => { op({ type: 'arrive', id: b.dataset.in }); tell(byId[b.dataset.in].name, finalTeam(teamOf(b.dataset.in).id)); render(); $('q').value = ''; search(); $('q').focus(); });
 }
 
-$('q').oninput = search;
+$('q').oninput = () => { $('told').innerHTML = ''; search(); };
 $('suggest').onclick = () => {
   const m = suggestMerges(mergedView(teams, S.merged), S.arrived, config, S.walkins);
   const el = $('merges'); el.hidden = false;
