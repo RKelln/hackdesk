@@ -91,6 +91,15 @@
   <div id="hits" aria-live="polite"></div>
 </div>
 
+<div class="panel noprint">
+  <strong>Walk-in</strong> (not on the list)
+  <div class="walkin"><div class="f"><label for="wn">Name</label><input type="text" id="wn" autocomplete="off"></div>
+    <div class="f"><label for="wb">Interest</label><select id="wb"></select></div>
+    <div class="f"><label for="wt">Joining a team?</label><select id="wt"></select></div>
+    <button id="wadd" class="primary">Find a team</button></div>
+  <div id="wres" aria-live="polite"></div>
+</div>
+
 <div class="row actions noprint">
   <button id="suggest" class="primary">Who should merge? (at __MERGETIME__)</button>
   <button id="print">Print lists</button>
@@ -103,15 +112,6 @@
 <div class="panel noprint" id="deskpanel"><strong>More than one desk?</strong> Press the copy button on the other desk, paste here, and add. Ticks only ever get added, so desks never clash.
   <div class="row"><input type="text" id="paste" placeholder="Paste the other desk's arrivals here" aria-label="Paste another desk's arrivals"><button id="addpaste">Add them</button></div><div id="pres" class="note" aria-live="polite"></div></div>
 <div id="merges" class="panel noprint" hidden></div>
-
-<div class="panel noprint">
-  <strong>Walk-in</strong> (not on the list)
-  <div class="walkin"><div class="f"><label for="wn">Name</label><input type="text" id="wn" autocomplete="off"></div>
-    <div class="f"><label for="wb">Interest</label><select id="wb"></select></div>
-    <div class="f"><label for="wt">Joining a team?</label><select id="wt"></select></div>
-    <button id="wadd" class="primary">Find a team</button></div>
-  <div id="wres" aria-live="polite"></div>
-</div>
 
 <div class="teams noprint" id="teams"></div>
 
