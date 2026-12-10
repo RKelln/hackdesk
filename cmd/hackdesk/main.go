@@ -38,6 +38,7 @@ const usage = `hackdesk: run a community hackathon.
   hackdesk check                        check teams.json: nobody lost or doubled, sizes, walk-in seats
   hackdesk move --to t2 p5 p7           move people between teams (or --new "Label"); --force for closed groups
   hackdesk board [--encrypt]            build the offline check-in board (board.html); --encrypt locks the names
+  hackdesk signs [--spare 2]            printable table signs, one big team number each (no names)
   hackdesk serve                        run the check-in site for several desks (see docs/SERVE.md)
   hackdesk wipe --data ./data           delete the check-in data of an event
   hackdesk version
@@ -60,6 +61,8 @@ func main() {
 		err = cmdPlan(os.Args[2:])
 	case "board":
 		err = cmdBoard(os.Args[2:])
+	case "signs":
+		err = cmdSigns(os.Args[2:])
 	case "serve":
 		err = cmdServe(os.Args[2:])
 	case "wipe":
@@ -498,7 +501,7 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return err
 	}
-	pass := os.Getenv("HACKDESK_STAFF_PASSPHRASE")
+	pass := strings.TrimSpace(os.Getenv("HACKDESK_STAFF_PASSPHRASE"))
 	generated := false
 	if *passFile != "" {
 		b, err := os.ReadFile(*passFile)
@@ -550,7 +553,7 @@ func cmdServe(args []string) error {
 			time.Sleep(time.Until(st.Started().Add(*expire)))
 			fmt.Println("Expiry reached: wiping the check-in data and stopping.")
 			st.Close()
-			_ = server.Wipe(*data)
+			_ = server.Wipe(*data, true)
 			os.Exit(0)
 		}()
 	}
@@ -573,12 +576,34 @@ func orDefault(hs []string) []string {
 func cmdWipe(args []string) error {
 	fs := flag.NewFlagSet("wipe", flag.ContinueOnError)
 	data := fs.String("data", "data", "the check-in data folder")
+	force := fs.Bool("force", false, "wipe even if a server seems to be running (after a crash)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if err := server.Wipe(*data); err != nil {
+	if err := server.Wipe(*data, *force); err != nil {
 		return err
 	}
 	fmt.Println("Deleted the check-in log in", *data, "(roster.json, teams.json and board files are yours to delete).")
+	return nil
+}
+
+func cmdSigns(args []string) error {
+	fs := flag.NewFlagSet("signs", flag.ContinueOnError)
+	event := fs.String("event", "event.json", "event settings")
+	teams := fs.String("teams", "teams.json", "the teams")
+	out := fs.String("out", "signs.html", "where to write the signs")
+	spare := fs.Int("spare", 0, "extra numbered sheets after the last team, for tables added on the day")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	_ = event
+	var ts []model.Team
+	if err := readJSON(*teams, &ts); err != nil {
+		return err
+	}
+	if err := writeFile(*out, []byte(board.Signs(ts, *spare)), 0o644); err != nil {
+		return err
+	}
+	fmt.Printf("Wrote %s: %d signs. Open it in a browser and print (landscape, no margins). It holds no names.\n", *out, len(ts)+*spare)
 	return nil
 }

@@ -119,3 +119,15 @@ func TestEncryptedBoardHidesNamesAndOpensWithThePassphrase(t *testing.T) {
 		t.Fatal("no policy")
 	}
 }
+
+func TestSignsCarryNumbersAndThemesButNoNames(t *testing.T) {
+	h := Signs([]model.Team{{ID: "t1", Label: "Team 1", Brief: "Privacy <x>", Members: []string{"p1"}}, {ID: "t2", Label: "Team 2", Members: []string{"p2"}}}, 2)
+	for _, want := range []string{`<div class="num">1</div>`, `<div class="num">2</div>`, `<div class="num">3</div>`, `<div class="num">4</div>`, "Privacy &lt;x&gt;"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	if strings.Contains(h, "p1") || strings.Contains(h, "Fakelee") {
+		t.Fatal("a sign holds no people")
+	}
+}

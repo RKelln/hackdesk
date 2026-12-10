@@ -6,8 +6,13 @@ You need a machine with Docker and a name that points at it (a small VM from any
    and `teams.json`. Copy those three into `deploy/config/` on the machine. **They hold real names.**
 2. `cp .env.example .env`; set `SITE_ADDRESS` (your name), `HACKDESK_STAFF_PASSPHRASE` (12+ characters), and
    optionally `ALLOWED_IPS`.
+   The container runs as an unprivileged user and must be able to read the three files:
+   `chmod 644 config/*`. Keep this folder on a machine only you use, and out of any synced or backed-up
+   folder; `hackdesk import/plan` also leave `.bak` copies of earlier versions, delete those too.
 3. `docker compose up -d`. Caddy gets the certificate by itself. Open the address and sign in.
 4. Give the passphrase to the desks by a different route than the link (spoken, or a card).
+   Before the event, test `ALLOWED_IPS` from a device on the venue's wifi: with Docker and IPv6 a
+   client can appear as the bridge address and be refused.
 5. After the event: `docker compose down -v` deletes the check-in log, and delete `config/`.
 
 Without Docker: build with `go build ./cmd/hackdesk` and run `hackdesk serve` behind any TLS proxy;

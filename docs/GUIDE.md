@@ -20,3 +20,11 @@ The order of work, with what each step is for.
 
 What you give up by using it: it plans by rules you can read (`docs/DESIGN.md`), not by judgement of
 people. Look at the plan before you send it.
+
+## Team numbers and tables
+
+Every team gets a number, including groups who arrived together. Print the table signs
+(`hackdesk signs --spare 2`: one big number and the theme per sheet, no names) and put one on each
+table. The check-in board shows a large "Team N" after each check-in and walk-in, so the desk says one
+thing: "you're Team 3, table 3". If short teams are merged on the day, people are sent to the team they
+merged into.

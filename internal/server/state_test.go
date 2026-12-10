@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,14 +25,14 @@ func open(t *testing.T, dir string, expire time.Duration) *Store {
 func TestApplyIsIdempotentAndReplays(t *testing.T) {
 	dir := t.TempDir()
 	s := open(t, dir, 0)
-	st, err := s.Apply([]Event{{Type: "arrive", ID: "p1"}, {Type: "arrive", ID: "p1"}, {Type: "walkin", Name: "  Wally\tWalkin ", Team: "t2", Key: "key-aaaa-1"}, {Type: "walkin", Name: "Wally Again", Team: "t2", Key: "key-aaaa-1"}, {Type: "merge", ID: "t3", Team: "t1"}})
+	st, _, err := s.Apply([]Event{{Type: "arrive", ID: "p1"}, {Type: "arrive", ID: "p1"}, {Type: "walkin", Name: "  Wally\tWalkin ", Team: "t2", Key: "key-aaaa-1"}, {Type: "walkin", Name: "Wally Again", Team: "t2", Key: "key-aaaa-1"}, {Type: "merge", ID: "t3", Team: "t1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !st.Arrived["p1"] || len(st.Walkins) != 1 || st.Walkins[0].Name != "Wally Walkin" || st.Walkins[0].ID != "w1" || st.Merged["t3"] != "t1" || st.Seq != 3 {
 		t.Fatalf("%+v", st)
 	}
-	st, _ = s.Apply([]Event{{Type: "unarrive", ID: "p1"}, {Type: "unmerge", ID: "t3"}, {Type: "unarrive", ID: "p2"}})
+	st, _, _ = s.Apply([]Event{{Type: "unarrive", ID: "p1"}, {Type: "unmerge", ID: "t3"}, {Type: "unarrive", ID: "p2"}})
 	if st.Arrived["p1"] || len(st.Merged) != 0 {
 		t.Fatalf("%+v", st)
 	}
@@ -44,38 +45,77 @@ func TestApplyIsIdempotentAndReplays(t *testing.T) {
 	}
 }
 
-func TestBadEventsChangeNothing(t *testing.T) {
+func TestBadEventsAreSkippedAndTheRestStillApply(t *testing.T) {
 	s := open(t, t.TempDir(), 0)
-	bad := [][]Event{
-		{{Type: "arrive", ID: "nobody"}},
-		{{Type: "walkin", Name: "", Team: "t1", Key: "key-aaaa-1"}},
-		{{Type: "walkin", Name: "X", Team: "zz", Key: "key-aaaa-1"}},
-		{{Type: "walkin", Name: "X", Team: "t1", Key: "short"}},
-		{{Type: "walkin", Name: "X", Team: "t1", Key: "has space in it"}},
-		{{Type: "merge", ID: "t1", Team: "t1"}},
-		{{Type: "merge", ID: "t1", Team: "zz"}},
-		{{Type: "teleport", ID: "p1"}},
-		{{Type: "arrive", ID: "p1"}, {Type: "arrive", ID: "nobody"}}, // the first must not stick
+	bad := []Event{
+		{Type: "arrive", ID: "nobody"},
+		{Type: "walkin", Name: "", Team: "t1", Key: "key-aaaa-1"},
+		{Type: "walkin", Name: "\a\a", Team: "t1", Key: "key-aaaa-2"}, // cleans to nothing
+		{Type: "walkin", Name: "X", Team: "zz", Key: "key-aaaa-3"},
+		{Type: "walkin", Name: "X", Team: "t1", Key: "short"},
+		{Type: "walkin", Name: "X", Team: "t1", Key: "has space in it"},
+		{Type: "merge", ID: "t1", Team: "t1"},
+		{Type: "merge", ID: "t1", Team: "zz"},
+		{Type: "teleport", ID: "p1"},
 	}
-	for _, evs := range bad {
-		if _, err := s.Apply(evs); err == nil {
-			t.Errorf("accepted %+v", evs)
-		}
+	evs := append(append([]Event{{Type: "arrive", ID: "p1"}}, bad...), Event{Type: "arrive", ID: "p2"})
+	st, rejected, err := s.Apply(evs)
+	if err != nil || rejected != len(bad) || !st.Arrived["p1"] || !st.Arrived["p2"] || st.Seq != 2 {
+		t.Fatalf("%v %d %+v", err, rejected, st)
 	}
-	if st := s.Snapshot(); st.Seq != 0 || len(st.Arrived) != 0 {
-		t.Fatalf("a bad batch left something behind: %+v", st)
-	}
-	if _, err := s.Apply(make([]Event, 101)); err == nil {
+	if _, _, err := s.Apply(make([]Event, 101)); err == nil {
 		t.Fatal("accepted 101 events")
+	}
+}
+
+func TestOneBadEventCannotBlockCrossingMerges(t *testing.T) {
+	s := open(t, t.TempDir(), 0)
+	s.Apply([]Event{{Type: "merge", ID: "t2", Team: "t3"}})
+	st, rejected, _ := s.Apply([]Event{{Type: "arrive", ID: "p1"}, {Type: "merge", ID: "t3", Team: "t2"}})
+	if rejected != 1 || !st.Arrived["p1"] {
+		t.Fatalf("%d %+v", rejected, st)
+	}
+}
+
+func TestLogHoldsOnlyWhatTheStateHolds(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, 0)
+	s.Apply([]Event{{Type: "walkin", Name: "Ann", Brief: strings.Repeat("b", 60000), Team: "t1", Key: "key-aaaa-1"}})
+	s.Close()
+	b, _ := os.ReadFile(filepath.Join(dir, "state.jsonl"))
+	if len(b) > 2000 {
+		t.Fatalf("a %d byte log for one walk-in", len(b))
+	}
+}
+
+func TestWalkinsAreCapped(t *testing.T) {
+	s := open(t, t.TempDir(), 0)
+	for i := 0; i < MaxWalkins+5; i++ {
+		s.Apply([]Event{{Type: "walkin", Name: "W", Team: "t1", Key: fmt.Sprintf("key-%08d", i)}})
+	}
+	if n := len(s.Snapshot().Walkins); n != MaxWalkins {
+		t.Fatalf("%d walk-ins", n)
+	}
+}
+
+func TestWipeRefusesWhileAServerRuns(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, 0)
+	if err := Wipe(dir, false); err == nil {
+		t.Fatal("wiped under a running server")
+	}
+	s.Close() // removes the pid file
+	if err := Wipe(dir, false); err != nil {
+		t.Fatal(err)
 	}
 }
 
 func TestMergeCyclesAreRefused(t *testing.T) {
 	s := open(t, t.TempDir(), 0)
-	if _, err := s.Apply([]Event{{Type: "merge", ID: "t1", Team: "t2"}, {Type: "merge", ID: "t2", Team: "t3"}}); err != nil {
+	if _, _, err := s.Apply([]Event{{Type: "merge", ID: "t1", Team: "t2"}, {Type: "merge", ID: "t2", Team: "t3"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Apply([]Event{{Type: "merge", ID: "t3", Team: "t1"}}); err == nil {
+	if st, n, _ := s.Apply([]Event{{Type: "merge", ID: "t3", Team: "t1"}}); n != 1 || st.Merged["t3"] != "" {
 		t.Fatal("a circular merge was accepted")
 	}
 }
@@ -105,7 +145,7 @@ func TestReplayToleratesJunkTruncationAndUnknownIds(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 	// and it can keep writing after a cut-off line
-	if _, err := s2.Apply([]Event{{Type: "arrive", ID: "p3"}}); err != nil {
+	if _, _, err := s2.Apply([]Event{{Type: "arrive", ID: "p3"}}); err != nil {
 		t.Fatal(err)
 	}
 	s2.Close()
@@ -132,7 +172,7 @@ func TestFilesArePrivateAndExpiryWipes(t *testing.T) {
 	if st := open(t, dir, time.Hour).Snapshot(); len(st.Arrived) != 0 {
 		t.Fatalf("an expired log was kept: %+v", st)
 	}
-	if err := Wipe(dir); err != nil {
+	if err := Wipe(dir, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); err == nil {

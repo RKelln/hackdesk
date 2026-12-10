@@ -39,6 +39,10 @@
     body { font-size: 12pt; padding: 0; background:#fff; } .noprint { display:none !important; } .printonly { display:block; }
     .team { break-inside: avoid; border: 1px solid #000; } table { border-collapse: collapse; width:100%; } td, th { border-bottom:1px solid #999; padding:3px 6px; text-align:left; }
   }
+  .big { font-weight: 700; font-size: 1.5em; }
+  .told { font-size: 1.4em; padding: 10px 14px; margin: 8px 0; background: var(--okbg); border: 2px solid var(--ok); border-radius: 8px; }
+  .told:empty { display: none; }
+  .told .big { font-size: 2.4em; }
   body.locked > *:not(#lock) { display: none; }
   #lock { max-width: 36em; margin: 3em auto; }
   #lock input { font: inherit; padding: 8px; width: 100%; margin: 8px 0; }
@@ -55,6 +59,7 @@
 <div class="panel noprint">
   <div class="row"><label for="q"><strong>Find someone</strong></label>
     <input type="text" id="q" placeholder="Type part of a name" autocomplete="off" aria-controls="hits"></div>
+  <div id="told" class="told" aria-live="polite"></div>
   <div id="hits" aria-live="polite"></div>
 </div>
 
@@ -89,6 +94,15 @@
 __ENGINE__
 const RAW = JSON.parse(document.getElementById('data').textContent);
 const SERVER = !!RAW.server;
+let afterSignIn = null;
+// Show the sign-in over the board and wait for it. The board, and the ticks not yet sent, stay as they are.
+function signIn() {
+  return new Promise(res => {
+    afterSignIn = res;
+    document.body.classList.add('locked'); document.getElementById('lock').hidden = false;
+    document.getElementById('lockmsg').textContent = 'You were signed out. Sign in again; your ticks are kept.';
+  });
+}
 const rand = () => 'k' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
 function start(D) {
 const { roster, teams, config } = D;
@@ -97,12 +111,15 @@ const KEY = 'checkin-board:' + D.key;
 let S = { arrived: {}, walkins: [], merged: {} };
 let SV = { arrived: {}, walkins: [], merged: {}, seq: -1 };
 let busy = false, again = false;
+const PENDING = [];
 if (!SERVER) try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const save = () => { if (SERVER) { sync(); return; } try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const teamOf = id => teams.find(t => t.members.includes(id));
-const tLabel = id => { const v = mergedView(teams, S.merged).find(t => t.id === id); return v ? v.label : id; };
+const tLabel = id => { const t = teams.find(t => t.id === id); return t ? t.label : id; };
+const tBrief = id => { const t = teams.find(t => t.id === id); return t && t.brief ? t.brief : ''; };
+const tell = (name, id) => { $('told').innerHTML = `${esc(name)} <span class="arrow">→</span> <span class="big">${esc(tLabel(id))}</span>${tBrief(id) ? ' <small>' + esc(tBrief(id)) + '</small>' : ''}`; };
 const finalTeam = id => { for (let i = 0; i < 100 && S.merged[id]; i++) id = S.merged[id]; return id; };
 
 function render() {
@@ -126,7 +143,7 @@ function render() {
     return `<section class="team ${low ? 'low' : 'ok'}" aria-label="${esc(title)}"><h2><span>${esc(title)}</span><span class="tag ${low ? 'low' : 'ok'}">${size} here${low ? ' · needs ' + (config.teamMin - size) + ' more' : together && size < config.teamMin ? ' · came together, any size is fine' : ''}</span></h2>
       <div class="brief">${esc(parts.map(t => t.brief).filter(Boolean).join(' / ') || 'No interest given')}${exp ? ' · ' + exp + ' named but not on the list' : ''}</div>${rows}</section>`;
   }).join('');
-  document.querySelectorAll('#teams input[data-id]').forEach(cb => cb.onchange = () => { S.arrived[cb.dataset.id] = cb.checked; save(); render(); search(); });
+  document.querySelectorAll('#teams input[data-id]').forEach(cb => cb.onchange = () => { op({ type: cb.checked ? 'arrive' : 'unarrive', id: cb.dataset.id }); render(); search(); });
   save();
 }
 
@@ -134,8 +151,8 @@ function search() {
   const q = $('q').value.trim().toLowerCase();
   if (!q) { $('hits').innerHTML = ''; return; }
   const hits = roster.filter(p => p.name.toLowerCase().includes(q)).slice(0, 8);
-  $('hits').innerHTML = hits.length ? hits.map(p => { const t = teamOf(p.id); return `<div class="row"><span class="hit">${esc(p.name)}</span> <span>→ ${esc(tLabel(finalTeam(t.id)))}</span> ${S.arrived[p.id] ? '<strong>here</strong>' : `<button data-in="${esc(p.id)}">Check in</button>`}</div>`; }).join('') : '<div class="note">No match. Try fewer letters, or add them as a walk-in below.</div>';
-  document.querySelectorAll('[data-in]').forEach(b => b.onclick = () => { S.arrived[b.dataset.in] = true; save(); render(); $('q').value = ''; search(); $('q').focus(); });
+  $('hits').innerHTML = hits.length ? hits.map(p => { const t = teamOf(p.id); return `<div class="row"><span class="hit">${esc(p.name)}</span> <span class="big">${esc(tLabel(finalTeam(t.id)))}</span> ${S.arrived[p.id] ? '<strong>here</strong>' : `<button data-in="${esc(p.id)}">Check in</button>`}</div>`; }).join('') : '<div class="note">No match. Try fewer letters, or add them as a walk-in below.</div>';
+  document.querySelectorAll('[data-in]').forEach(b => b.onclick = () => { op({ type: 'arrive', id: b.dataset.in }); tell(byId[b.dataset.in].name, finalTeam(teamOf(b.dataset.in).id)); render(); $('q').value = ''; search(); $('q').focus(); });
 }
 
 $('q').oninput = search;
@@ -144,7 +161,7 @@ $('suggest').onclick = () => {
   const el = $('merges'); el.hidden = false;
   if (!m.length) { el.innerHTML = '<strong>No merges needed.</strong> Every team has ' + config.teamMin + ' or more here.'; return; }
   el.innerHTML = '<strong>Suggested merges</strong> (whole teams only, nobody is split). You decide.<ul class="plain">' + m.map(x => `<li>${esc(tLabel(x.from))} → ${esc(tLabel(x.into))} (${x.size} together) <button data-from="${esc(x.from)}" data-into="${esc(x.into)}">Record this</button></li>`).join('') + '</ul><button id="undo">Undo recorded merges</button>';
-  el.querySelectorAll('[data-from]').forEach(b => b.onclick = () => { S.merged[b.dataset.from] = b.dataset.into; save(); render(); refreshWt(); b.parentElement.append(' recorded'); b.remove(); });
+  el.querySelectorAll('[data-from]').forEach(b => b.onclick = () => { op({ type: 'merge', id: b.dataset.from, team: b.dataset.into }); render(); refreshWt(); b.parentElement.append(' recorded'); b.remove(); });
   $('undo').onclick = () => { S.merged = {}; save(); render(); refreshWt(); el.hidden = true; };
 };
 $('wb').innerHTML = '<option value="">No preference</option>' + [...new Set(teams.map(t => t.brief).filter(Boolean))].map(b => `<option>${esc(b)}</option>`).join('');
@@ -153,8 +170,8 @@ $('wadd').onclick = () => {
   const name = $('wn').value.trim(); if (!name) { $('wn').focus(); return; }
   const tid = $('wt').value || placeWalkin($('wb').value, mergedView(teams, S.merged), S.arrived, config, S.walkins);
   if (!tid) { $('wres').textContent = 'Every team is full. Ask a team builder.'; return; }
-  $('wres').innerHTML = `${esc(name)} → <strong>${esc(tLabel(finalTeam(tid)))}</strong> <button id="wok">Add them</button>`;
-  $('wok').onclick = () => { S.walkins.push({ id: 'w' + (S.walkins.length + 1), key: rand(), name, brief: $('wb').value, team: tid }); $('wn').value = ''; $('wres').textContent = 'Added.'; save(); render(); };
+  $('wres').innerHTML = `${esc(name)} → <span class="big">${esc(tLabel(finalTeam(tid)))}</span> <button id="wok">Add them</button>`;
+  $('wok').onclick = () => { op({ type: 'walkin', key: rand(), name, brief: $('wb').value, team: tid }); $('wn').value = ''; $('wres').textContent = 'Added.'; tell(name, finalTeam(tid)); render(); };
 };
 $('copy').onclick = async () => {
   const ids = Object.keys(S.arrived).filter(k => S.arrived[k]).sort();
@@ -195,25 +212,35 @@ $('print').onclick = () => {
 refreshWt();
 render();
 
-// Several desks: this device keeps S, the server keeps the one shared answer. Each round sends what
-// this device changed and takes back the shared state. Ticks only ever add, so desks do not clash.
+// Several desks. S is what this device shows: the server's state plus this device's own changes that
+// have not been sent yet (PENDING). Each round sends PENDING and takes back the shared state, so another
+// desk's ticks are never undone by this one, and nothing is lost while the connection or the sign-in
+// is down.
 const clone = o => JSON.parse(JSON.stringify(o));
 // What matters about a state, in one fixed order, so two states that mean the same compare equal.
 const canon = s => JSON.stringify([Object.keys(s.arrived).filter(k => s.arrived[k]).sort(), s.walkins.map(w => [w.key, w.name, w.team, w.brief || '']).sort(), Object.keys(s.merged).sort().map(k => [k, s.merged[k]])]);
-const same = (a, b) => canon(a) === canon(b);
 const net = ok => { $('net').textContent = ok ? 'Shared with the other desks' : 'No connection: your ticks are kept here and will send when it is back'; };
-function diff() {
-  const ev = [];
-  for (const id in S.arrived) if (S.arrived[id] && !SV.arrived[id]) ev.push({ type: 'arrive', id });
-  for (const id in SV.arrived) if (SV.arrived[id] && !S.arrived[id]) ev.push({ type: 'unarrive', id });
-  for (const w of S.walkins) if (!SV.walkins.some(x => x.key === w.key)) ev.push({ type: 'walkin', key: w.key, name: w.name, brief: w.brief || '', team: w.team });
-  for (const f in S.merged) if (SV.merged[f] !== S.merged[f]) ev.push({ type: 'merge', id: f, team: S.merged[f] });
-  for (const f in SV.merged) if (!S.merged[f]) ev.push({ type: 'unmerge', id: f });
-  return ev;
+function applyEv(st, e) {
+  if (e.type === 'arrive') st.arrived[e.id] = true;
+  else if (e.type === 'unarrive') delete st.arrived[e.id];
+  else if (e.type === 'walkin') { if (!st.walkins.some(w => w.key === e.key)) st.walkins.push({ id: 'n' + e.key, key: e.key, name: e.name, brief: e.brief || '', team: e.team }); }
+  else if (e.type === 'merge') st.merged[e.id] = e.team;
+  else if (e.type === 'unmerge') delete st.merged[e.id];
+}
+// Every change a person makes goes through here.
+function op(e) {
+  applyEv(S, e);
+  if (SERVER) { PENDING.push(e); sync(); } else save();
+}
+function rebuild() {
+  const next = clone(SV);
+  for (const e of PENDING) applyEv(next, e);
+  if (canon(next) !== canon(S)) { S = { arrived: next.arrived, walkins: next.walkins, merged: next.merged }; render(); }
 }
 async function api(path, body) {
-  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  if (r.status === 401) { location.reload(); throw new Error('signed out'); }
+  const go = () => fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  let r = await go();
+  if (r.status === 401) { await signIn(); r = await go(); } // signed out (a restart, or 12 hours): sign in again here, keep everything
   if (!r.ok) throw new Error('rejected');
   return r.json();
 }
@@ -222,14 +249,12 @@ async function sync() {
   if (busy) { again = true; return; }
   busy = true;
   try {
-    const sent = JSON.stringify(S), ev = diff();
-    const st = ev.length ? await api('/api/events', { events: ev.slice(0, 100) }) : await api('/api/state');
-    SV = clone(st);
-    if (JSON.stringify(S) === sent) {
-      const next = { arrived: clone(st.arrived), walkins: clone(st.walkins), merged: clone(st.merged) };
-      if (!same(next, S)) { S = next; render(); }
-    } else again = true; // changed while the request was out: send that too
-    if (ev.length > 100) again = true;
+    const batch = PENDING.slice(0, 100);
+    const st = batch.length ? await api('/api/events', { events: batch }) : await api('/api/state');
+    PENDING.splice(0, batch.length); // the server has them (or skipped one that did not fit)
+    SV = { arrived: st.arrived, walkins: st.walkins, merged: st.merged, seq: st.seq };
+    rebuild();
+    if (PENDING.length) again = true;
     net(true);
   } catch (e) { net(false); }
   busy = false;
@@ -259,6 +284,7 @@ if (RAW.server) {
       const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: document.getElementById('pass').value }) });
       if (!r.ok) { msg.textContent = r.status === 401 ? 'That passphrase did not open it. Check it and try again.' : 'Could not sign in. Wait a moment and try again.'; return; }
       document.getElementById('pass').value = '';
+      if (afterSignIn) { const f = afterSignIn; afterSignIn = null; L.hidden = true; document.body.classList.remove('locked'); f(); return; }
       const b = await fetch('/api/board');
       if (!b.ok) throw new Error('board');
       const D = await b.json();

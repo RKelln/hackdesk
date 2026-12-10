@@ -5,7 +5,7 @@
 services:
   hackdesk:
     build: ..
-    restart: unless-stopped
+    restart: on-failure     # not "always": after --expire the process exits cleanly and must stay down
     environment:
       HACKDESK_STAFF_PASSPHRASE: ${HACKDESK_STAFF_PASSPHRASE:?set a passphrase of 12 or more characters in .env}
       HACKDESK_HOSTS: ${SITE_ADDRESS:?set the site name in .env}

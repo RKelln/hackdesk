@@ -32,7 +32,8 @@ type Server struct {
 	pass     [32]byte
 	mu       sync.Mutex
 	sessions map[string]time.Time
-	tries    chan struct{} // at most a few sign-in attempts at once
+	failSec  time.Time
+	failN    int
 }
 
 // New makes the handler.
@@ -46,7 +47,7 @@ func New(st *Store, o Options) *Server {
 	if len(o.Hosts) == 0 {
 		o.Hosts = []string{"localhost", "127.0.0.1", "[::1]"}
 	}
-	return &Server{st: st, o: o, pass: sha256.Sum256([]byte(o.Passphrase)), sessions: map[string]time.Time{}, tries: make(chan struct{}, 8)}
+	return &Server{st: st, o: o, pass: sha256.Sum256([]byte(o.Passphrase)), sessions: map[string]time.Time{}}
 }
 
 func (s *Server) cookieName() string {
@@ -135,13 +136,6 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "post only", http.StatusMethodNotAllowed)
 		return
 	}
-	select {
-	case s.tries <- struct{}{}:
-		defer func() { <-s.tries }()
-	default:
-		http.Error(w, "busy, try again", http.StatusTooManyRequests)
-		return
-	}
 	var in struct {
 		Passphrase string `json:"passphrase"`
 	}
@@ -151,7 +145,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	}
 	got := sha256.Sum256([]byte(strings.TrimSpace(in.Passphrase)))
 	if subtle.ConstantTimeCompare(got[:], s.pass[:]) != 1 {
-		time.Sleep(s.o.FailDelay) // a flat wait per attempt; a right passphrase is never locked out
+		// The right passphrase is checked first and never waits, so no flood of wrong ones can lock the
+		// desks out. Wrong ones are limited server-wide and each waits before the answer.
+		if !s.failAllowed() {
+			http.Error(w, "too many wrong tries, wait a moment", http.StatusTooManyRequests)
+			return
+		}
+		time.Sleep(s.o.FailDelay)
 		http.Error(w, "wrong passphrase", http.StatusUnauthorized)
 		return
 	}
@@ -163,10 +163,28 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 			delete(s.sessions, k)
 		}
 	}
+	if len(s.sessions) >= 500 {
+		s.mu.Unlock()
+		http.Error(w, "too many sessions", http.StatusServiceUnavailable)
+		return
+	}
 	s.sessions[tok] = now.Add(s.o.SessionLife)
 	s.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: tok, Path: "/", HttpOnly: true, Secure: !s.o.Dev, SameSite: http.SameSiteStrictMode, MaxAge: int(s.o.SessionLife.Seconds())})
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// failAllowed lets at most 10 wrong passphrases through per second for the whole server (about 36,000
+// an hour at most), whoever sends them.
+func (s *Server) failAllowed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now().Truncate(time.Second)
+	if !now.Equal(s.failSec) {
+		s.failSec, s.failN = now, 0
+	}
+	s.failN++
+	return s.failN <= 10
 }
 
 func (s *Server) valid(r *http.Request) (string, bool) {
@@ -204,6 +222,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		delete(s.sessions, tok)
 		s.mu.Unlock()
 	}
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: "", Path: "/", HttpOnly: true, Secure: !s.o.Dev, SameSite: http.SameSiteStrictMode, MaxAge: -1})
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -243,10 +262,14 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	st, err := s.st.Apply(in.Events)
+	st, rejected, err := s.st.Apply(in.Events)
 	if err != nil {
-		http.Error(w, "bad request", http.StatusBadRequest) // the same words for every kind of bad event
+		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	writeJSON(w, st)
+	// Events that did not fit are skipped the same way whatever was wrong with them, so ids cannot be probed.
+	writeJSON(w, struct {
+		State
+		Rejected int `json:"rejected"`
+	}{st, rejected})
 }

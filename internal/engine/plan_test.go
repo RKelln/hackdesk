@@ -97,7 +97,7 @@ func TestClosedGroupIsItsOwnTeamAtAnySize(t *testing.T) {
 	r, _ := Plan(ps, cfg)
 	checkOnce(t, ps, r)
 	last := r.Teams[len(r.Teams)-1]
-	if !last.Together || len(last.Members) != 2 || !strings.HasPrefix(last.Label, "Arrived together") {
+	if !last.Together || len(last.Members) != 2 || !strings.HasPrefix(last.Label, "Team ") {
 		t.Fatalf("closed group: %+v", last)
 	}
 	for _, tm := range r.Teams[:len(r.Teams)-1] {

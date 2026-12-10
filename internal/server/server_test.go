@@ -136,15 +136,13 @@ func TestHostileRequestsGetOneAnswer(t *testing.T) {
 		r, b := do(t, c, "POST", ts.URL+"/api/events", "example.test", "http://example.test", "application/json", body, tok)
 		return r.StatusCode, b
 	}
-	_, ok1 := post(`{"events":[{"type":"arrive","id":"p1"}]}`)
-	_ = ok1
-	// "unknown person" and a malformed event give the same answer, so ids cannot be probed
+	post(`{"events":[{"type":"arrive","id":"p1"}]}`)
+	// an unknown person and a malformed event are answered alike, so ids cannot be probed
 	c1, b1 := post(`{"events":[{"type":"arrive","id":"ghost"}]}`)
 	c2, b2 := post(`{"events":[{"type":"nonsense"}]}`)
-	if c1 != 400 || c2 != 400 || b1 != b2 {
+	if c1 != 200 || c2 != 200 || b1 != b2 || !strings.Contains(b1, `"rejected":1`) {
 		t.Fatalf("%d %q / %d %q", c1, b1, c2, b2)
 	}
-	// "already here" looks like success
 	if c, _ := post(`{"events":[{"type":"arrive","id":"p1"}]}`); c != 200 {
 		t.Fatalf("already-here answered %d", c)
 	}
@@ -155,6 +153,34 @@ func TestHostileRequestsGetOneAnswer(t *testing.T) {
 	}
 	if r, _ := do(t, c, "GET", ts.URL+"/api/events", "example.test", "", "", "", tok); r.StatusCode != 405 {
 		t.Errorf("GET on events: %d", r.StatusCode)
+	}
+}
+
+func TestAFloodOfWrongPassphrasesCannotLockOutTheRightOne(t *testing.T) {
+	st := open(t, t.TempDir(), 0)
+	srv := New(st, Options{Page: "x", Passphrase: "correct-horse", Hosts: []string{"example.test"}, Dev: true, FailDelay: 300 * time.Millisecond})
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+	done := make(chan int, 40)
+	for i := 0; i < 40; i++ {
+		go func() {
+			r, _ := do(t, ts.Client(), "POST", ts.URL+"/api/login", "example.test", "http://example.test", "application/json", `{"passphrase":"wrong-wrong-1"}`, "")
+			done <- r.StatusCode
+		}()
+	}
+	time.Sleep(50 * time.Millisecond)
+	r, _ := do(t, ts.Client(), "POST", ts.URL+"/api/login", "example.test", "http://example.test", "application/json", `{"passphrase":"correct-horse"}`, "")
+	if r.StatusCode != 200 {
+		t.Fatalf("the right passphrase got %d during a flood", r.StatusCode)
+	}
+	limited := 0
+	for i := 0; i < 40; i++ {
+		if <-done == 429 {
+			limited++
+		}
+	}
+	if limited == 0 {
+		t.Fatal("the flood was not limited")
 	}
 }
 

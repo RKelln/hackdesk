@@ -4,6 +4,7 @@ package engine
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -192,11 +193,9 @@ func Plan(people []model.Person, cfg model.Config) (Result, error) {
 		}
 	}
 	// Closed groups: their own teams, any size.
-	cn := 0
 	for _, u := range closed {
 		n++
-		cn++
-		b := &built{team: model.Team{ID: fmt.Sprintf("t%d", n), Label: fmt.Sprintf("Arrived together %d", cn), Brief: label[u.brief], Together: true}, pool: -1, role: map[string]int{}}
+		b := &built{team: model.Team{ID: fmt.Sprintf("t%d", n), Label: fmt.Sprintf("Team %d", n), Brief: label[u.brief], Together: true}, pool: -1, role: map[string]int{}}
 		b.team.Members = append(b.team.Members, u.ids...)
 		b.sz = len(u.ids)
 		teams = append(teams, b)
@@ -208,7 +207,7 @@ func Plan(people []model.Person, cfg model.Config) (Result, error) {
 		}
 		res.Teams = append(res.Teams, t.team)
 	}
-	renumber(res.Teams)
+	res.Notes = renumber(res.Teams, res.Notes)
 	Neighbours(res.Teams, cfg)
 	return res, nil
 }
@@ -477,14 +476,26 @@ func Neighbours(teams []model.Team, cfg model.Config) {
 	}
 }
 
-// renumber gives the planned teams ids t1, t2, ... and plain labels in order after empty ones were
-// dropped. Labels of closed groups are kept.
-func renumber(ts []model.Team) {
+// renumber gives the planned teams ids t1, t2, ... and labels "Team 1", "Team 2", ... in order after
+// empty ones were dropped, and rewrites the team numbers in the notes to match. Every team has a
+// number, because people are told a number and tables carry one.
+func renumber(ts []model.Team, notes []string) []string {
+	m := map[string]string{}
 	for i := range ts {
-		old := ts[i].ID
+		old := ts[i].Label
 		ts[i].ID = fmt.Sprintf("t%d", i+1)
-		if ts[i].Label == "Team "+strings.TrimPrefix(old, "t") {
-			ts[i].Label = fmt.Sprintf("Team %d", i+1)
-		}
+		ts[i].Label = fmt.Sprintf("Team %d", i+1)
+		m[old] = ts[i].Label
 	}
+	re := regexp.MustCompile(`Team \d+`)
+	out := make([]string, len(notes))
+	for i, n := range notes {
+		out[i] = re.ReplaceAllStringFunc(n, func(x string) string {
+			if v, ok := m[x]; ok {
+				return v
+			}
+			return x
+		})
+	}
+	return out
 }

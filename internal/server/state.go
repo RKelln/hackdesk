@@ -19,6 +19,7 @@ import (
 const (
 	MaxNameLen   = 80
 	MaxEvents    = 200000
+	MaxWalkins   = 2000
 	maxLineBytes = 1 << 20
 )
 
@@ -103,6 +104,7 @@ func Open(dir string, personIDs, teamIDs []string, expire time.Duration) (*Store
 	}
 	_ = os.Chmod(path, 0o600)
 	s.f = f
+	_ = os.WriteFile(filepath.Join(dir, "server.pid"), []byte(fmt.Sprint(os.Getpid())), 0o600)
 	if info, _ := f.Stat(); info.Size() == 0 {
 		if _, err := fmt.Fprintf(f, header, s.started.Unix()); err != nil {
 			return nil, err
@@ -172,27 +174,29 @@ func (s *Store) copy() State {
 	return c
 }
 
-// Apply validates and applies events, writes the ones that changed something, and returns the new
-// state. An event that changes nothing (the person is already here) is not an error and is not
-// logged, so a client cannot tell "already here" from "now here". A malformed event is an error and
-// nothing from the batch is applied.
-func (s *Store) Apply(evs []Event) (State, error) {
+// Apply validates and applies events one at a time. An event that does not fit (unknown person, bad
+// name, a merge that would loop) is skipped and counted, and the rest still apply, so one bad event can
+// never stop a desk's ticks. An event that changes nothing (already here) is neither an error nor
+// logged. Only changed events are written. It returns the new state and how many were skipped. A batch
+// that is too long, or a full log, is an error and applies nothing.
+func (s *Store) Apply(evs []Event) (State, int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(evs) > 100 {
-		return State{}, fmt.Errorf("too many events in one request")
+		return State{}, 0, fmt.Errorf("too many events in one request")
 	}
 	save := s.copy()
 	var changed []Event
+	rejected := 0
 	for _, e := range evs {
 		if s.n+len(changed) >= MaxEvents {
 			s.st = save
-			return State{}, fmt.Errorf("the log is full")
+			return State{}, 0, fmt.Errorf("the log is full")
 		}
 		ch, err := s.apply(e, true)
 		if err != nil {
-			s.st = save
-			return State{}, err
+			rejected++
+			continue
 		}
 		if ch {
 			changed = append(changed, e)
@@ -202,21 +206,25 @@ func (s *Store) Apply(evs []Event) (State, error) {
 		var sb strings.Builder
 		for i, e := range changed {
 			b, _ := json.Marshal(logLine{N: s.n + i + 1, At: time.Now().Unix(), Event: s.sanitized(e)})
+			sb.WriteByte('\n') // a line cut short by an earlier failed write ends here, so it cannot swallow this one
 			sb.Write(b)
-			sb.WriteByte('\n')
 		}
+		sb.WriteByte('\n')
 		if _, err := s.f.WriteString(sb.String()); err != nil {
 			s.st = save
-			return State{}, err
+			return State{}, 0, err
 		}
 		_ = s.f.Sync()
 		s.n += len(changed)
 	}
-	return s.copy(), nil
+	return s.copy(), rejected, nil
 }
 
+// sanitized is what goes in the log: the same cleaned values the state holds, so the log can never
+// hold more than the state does.
 func (s *Store) sanitized(e Event) Event {
 	e.Name = cleanName(e.Name)
+	e.Brief = cleanName(e.Brief)
 	return e
 }
 
@@ -276,6 +284,9 @@ func (s *Store) apply(e Event, live bool) (bool, error) {
 				return false, nil
 			}
 		}
+		if len(s.st.Walkins) >= MaxWalkins {
+			return false, fmt.Errorf("too many walk-ins")
+		}
 		brief := cleanName(e.Brief)
 		s.st.Walkins = append(s.st.Walkins, Walkin{ID: fmt.Sprintf("w%d", len(s.st.Walkins)+1), Key: e.Key, Name: name, Brief: brief, Team: e.Team})
 	case "merge":
@@ -311,8 +322,11 @@ func (s *Store) apply(e Event, live bool) (bool, error) {
 func (s *Store) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	_ = os.Remove(filepath.Join(s.dir, "server.pid"))
 	if s.f != nil {
-		return s.f.Close()
+		f := s.f
+		s.f = nil
+		return f.Close()
 	}
 	return nil
 }
@@ -320,8 +334,14 @@ func (s *Store) Close() error {
 // Started is when this log began (for expiry).
 func (s *Store) Started() time.Time { return s.started }
 
-// Wipe deletes the log and the data folder if it is then empty.
-func Wipe(dir string) error {
+// Wipe deletes the log and the data folder if it is then empty. It refuses while a server seems to be
+// running on the folder (its pid file is there), because that server would keep writing to the deleted
+// file; stop it first, or pass force after a crash left the file behind.
+func Wipe(dir string, force bool) error {
+	if _, err := os.Stat(filepath.Join(dir, "server.pid")); err == nil && !force {
+		return fmt.Errorf("a server seems to be running on %s (server.pid is there): stop it first, or use --force if it crashed", dir)
+	}
+	_ = os.Remove(filepath.Join(dir, "server.pid"))
 	if err := os.Remove(filepath.Join(dir, "state.jsonl")); err != nil && !os.IsNotExist(err) {
 		return err
 	}
