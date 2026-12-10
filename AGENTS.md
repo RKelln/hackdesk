@@ -18,6 +18,10 @@ To **change the code**, read `README.md`, then `docs/DESIGN.md`.
   after a warning).
 - Use `uv` for Python helper scripts, not bare pip.
 
+## Checking a change
+
+`go vet ./... && go test ./...`, then the browser checks in `tools/` (each says how to run it at the top).
+
 ## Map
 
 | Path | What |
