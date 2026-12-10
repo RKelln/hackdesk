@@ -55,6 +55,16 @@ type Config struct {
 	NoRole []string `json:"noRole,omitempty"`
 	With   Cols     `json:"with,omitempty"` // free text naming the people they want to be with
 	Closed *Closed  `json:"closed,omitempty"`
+	// Duplicates says what to do when two rows have the same name:
+	//   "error" (default): stop and list them, so nobody is merged or lost by a guess. Make the names
+	//       different in the export (add a number or a detail), or choose one of the next two.
+	//   "latest": it is one person who registered twice; the latest answers win.
+	//   "separate": they are different people; each gets a suffix, "Ann Lee (2)", or the value of the
+	//       Disambiguate column in brackets when there is one.
+	Duplicates string `json:"duplicates,omitempty"`
+	// Disambiguate is a column whose value tells same-named people apart (a team, a neighbourhood).
+	// Do not use an email address: it would put one on the roster.
+	Disambiguate string `json:"disambiguate,omitempty"`
 }
 
 // Closed marks people who asked to stay as a team: the answer in Column contains Contains (any case),
@@ -313,13 +323,26 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 		delim = ":"
 	}
 
+	cDis, err := one(ic.Disambiguate)
+	if err != nil {
+		return Result{}, err
+	}
+	mode := ic.Duplicates
+	switch mode {
+	case "", "error", "latest", "separate":
+	default:
+		return Result{}, fmt.Errorf(`"duplicates" must be "error", "latest" or "separate" (got %q)`, mode)
+	}
 	type rec struct {
-		name, brief, role string
-		with              []string
-		closed            bool
+		name, base, dis, brief, role string
+		with                         []string
+		closed                       bool
 	}
 	var order []string
 	latest := map[string]rec{}
+	seenName := map[string]int{}
+	dupNames := map[string]bool{}
+	var dupList []string
 	dupes, multi := 0, 0
 	unknown := map[string]int{}
 	for _, row := range t.rows {
@@ -334,12 +357,24 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 			continue
 		}
 		k := norm(name)
-		if _, ok := latest[k]; ok {
+		base := k
+		seenName[base]++
+		switch {
+		case mode == "separate":
+			k = fmt.Sprintf("%s#%d", base, seenName[base])
+			order = append(order, k)
+		case seenName[base] > 1 && (mode == "" || mode == "error"):
+			if !dupNames[base] {
+				dupNames[base] = true
+				dupList = append(dupList, name)
+			}
+			continue
+		case seenName[base] > 1: // latest
 			dupes++
-		} else {
+		default:
 			order = append(order, k)
 		}
-		rc := rec{name: name}
+		rc := rec{name: name, base: base, dis: cell(row, cDis)}
 		for _, c := range cWith {
 			rc.with = append(rc.with, cell(row, c))
 		}
@@ -378,8 +413,45 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 		}
 		latest[k] = rc
 	}
+	if len(dupList) > 0 {
+		sort.Strings(dupList)
+		return Result{}, fmt.Errorf("these names are on more than one row, and a name must be one person: %s.\nFix the names in the export (add a number or a detail so each is different), or set \"duplicates\" in the import config to \"latest\" (the same person registered twice; the latest answers win) or \"separate\" (different people; they are told apart by (2), (3), or by the \"disambiguate\" column)", strings.Join(dupList, ", "))
+	}
 	if dupes > 0 {
 		notes = append(notes, fmt.Sprintf("%d rows were a second or later registration by the same name; the latest answers are used.", dupes))
+	}
+	if mode == "separate" {
+		groups := map[string][]string{}
+		for _, k := range order {
+			groups[latest[k].base] = append(groups[latest[k].base], k)
+		}
+		var names []string
+		for base, ks := range groups {
+			if len(ks) < 2 {
+				continue
+			}
+			names = append(names, latest[ks[0]].name)
+			distinct := map[string]bool{}
+			for _, k := range ks {
+				distinct[norm(latest[k].dis)] = true
+			}
+			useCol := len(distinct) == len(ks) && !distinct[""]
+			for i, k := range ks {
+				r := latest[k]
+				switch {
+				case useCol:
+					r.name = fmt.Sprintf("%s (%s)", r.name, r.dis)
+				case i > 0:
+					r.name = fmt.Sprintf("%s (%d)", r.name, i+1)
+				}
+				latest[k] = r
+			}
+			_ = base
+		}
+		sort.Strings(names)
+		if len(names) > 0 {
+			notes = append(notes, fmt.Sprintf("%d names are shared by more than one person and were told apart: %s. Check who is who before teams go out; a teammate typed with a shared name cannot be matched.", len(names), strings.Join(names, ", ")))
+		}
 	}
 	if multi > 0 {
 		notes = append(notes, fmt.Sprintf("%d people gave more than one theme; the first one that matches a brief is used.", multi))
@@ -401,15 +473,23 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 		res.Briefs = briefs
 	}
 	idOf := map[string]string{}
+	ix := &index{byDisplay: map[string]string{}, byBase: map[string][]string{}, baseWords: map[string][]string{}, display: map[string]string{}}
 	for i, k := range order {
-		idOf[k] = fmt.Sprintf("%s%d", prefix, i+1)
+		id := fmt.Sprintf("%s%d", prefix, i+1)
+		idOf[k] = id
+		r := latest[k]
+		ix.byDisplay[norm(r.name)] = id
+		ix.byBase[r.base] = append(ix.byBase[r.base], id)
+		ix.baseWords[id] = words(r.base)
+		ix.display[id] = r.name
+		ix.ids = append(ix.ids, id)
 	}
 	for _, k := range order {
 		rc := latest[k]
 		p := model.Person{ID: idOf[k], Name: rc.name, Brief: rc.brief, Role: rc.role, Closed: rc.closed}
 		for _, text := range rc.with {
 			for _, part := range splitNames(text) {
-				if id, why := match(part, order, idOf); id != "" {
+				if id, why := ix.match(part); id != "" {
 					if id != p.ID && !has(p.With, id) {
 						p.With = append(p.With, id)
 					}
@@ -469,24 +549,39 @@ func words(s string) []string {
 	}, s))
 }
 
-// match finds the one registrant a typed name means: the same name, or a name whose words all
-// appear in the typed one ("Tim Bowen Nie" for "Tim Nie"), as long as only one person fits and at
-// least two words agree. Anything else is reported for a person to fix.
-func match(typed string, order []string, idOf map[string]string) (id, why string) {
+type index struct {
+	ids       []string
+	byDisplay map[string]string   // the name as listed (with any suffix) -> id
+	byBase    map[string][]string // the name as registered -> ids (more than one when shared)
+	baseWords map[string][]string
+	display   map[string]string
+}
+
+// match finds the one registrant a typed name means: the same name, or a name whose words all appear
+// in the typed one ("Tim Bowen Nie" for "Tim Nie"), as long as only one person fits and at least two
+// words agree. A name that more than one person has is never guessed. Anything else is reported for a
+// person to fix.
+func (ix *index) match(typed string) (id, why string) {
 	n := norm(typed)
-	if id, ok := idOf[n]; ok {
+	if l := ix.byBase[n]; len(l) > 1 {
+		return "", fmt.Sprintf("%d people have that name; type it as listed (for example %q), or set `with` by hand", len(l), ix.display[l[1]])
+	}
+	if id, ok := ix.byDisplay[n]; ok {
 		return id, ""
+	}
+	if l := ix.byBase[n]; len(l) == 1 {
+		return l[0], ""
 	}
 	tw := words(n)
 	var hits []string
-	for _, k := range order {
-		kw := words(k)
+	for _, id := range ix.ids {
+		kw := ix.baseWords[id]
 		if len(kw) >= 2 && subset(kw, tw) {
-			hits = append(hits, k)
+			hits = append(hits, id)
 		}
 	}
 	if len(hits) == 1 {
-		return idOf[hits[0]], ""
+		return hits[0], ""
 	}
 	if len(hits) > 1 {
 		return "", "fits more than one registrant; set `with` by hand"

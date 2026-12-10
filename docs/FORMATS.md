@@ -42,10 +42,19 @@ position: `"#3"`. `name` and `with` may be a list of columns (names are joined w
 | `role` | optional; `roleDelimiter` (default `:`) keeps only the text before it; `noRole` lists answers that mean "none" (default: not sure, no preference, none, n/a) |
 | `with` | free text naming people they want to be with; matched to registrants (same name, or a registrant whose words all appear in the typed name). Unmatched names are listed, never guessed |
 | `closed` | `{"column": ..., "contains": ...}` or `"equals"`: they want to stay exactly as they are |
+| `duplicates` | what to do when two rows have the same name. `"error"` (default) stops and lists them, so nobody is merged or lost by a guess. `"latest"`: it is one person who registered twice, the latest answers win. `"separate"`: they are different people, told apart as "Ann Lee (2)", or by the `disambiguate` column in brackets |
+| `disambiguate` | a column that tells same-named people apart (a neighbourhood, a school). Never an email address |
 | `idPrefix` | default `p` |
 
-Only the columns named here are read. People who appear twice (same name, any case) are merged; the
-latest answers win.
+Only the columns named here are read. A name must be one person, so the importer never merges two rows
+on its own: see `duplicates`. The simplest fix is in your export: add a number or a detail to the second
+person's name. A teammate typed with a name that two people share is not guessed; the importer lists it
+for you to set by hand. In `roster.json`, ids are what matter: names may repeat, but make them different
+enough that a desk can tell the people apart.
+
+Walk-ins (people not on the roster) are always new people, even with the same name as someone registered
+or as another walk-in. The check-in board offers a registered person with the same name first ("that is
+them: check in") so nobody is counted twice by accident.
 
 ## roster.json (write it yourself if you like)
 

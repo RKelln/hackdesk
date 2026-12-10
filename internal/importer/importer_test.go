@@ -17,7 +17,7 @@ const form = "\xef\xbb\xbfName,Email,Theme,Role,Teammates,Participation,Diet\n" 
 	"Ann Fakelee,a@x.test,Equality,Builder: makes it,,solo,\n"
 
 var briefs = []model.Brief{{ID: "priv", Label: "Privacy"}, {ID: "access", Label: "Access"}, {ID: "equal", Label: "Equality"}}
-var ic = Config{Name: Cols{"Name"}, Brief: "Theme", Role: "Role", With: Cols{"Teammates"}, Closed: &Closed{Column: "Participation", Contains: "already have a team"}}
+var ic = Config{Duplicates: "latest", Name: Cols{"Name"}, Brief: "Theme", Role: "Role", With: Cols{"Teammates"}, Closed: &Closed{Column: "Participation", Contains: "already have a team"}}
 
 func TestImportReadsOnlyNamedColumnsAndTidiesNames(t *testing.T) {
 	r, err := Import(strings.NewReader(form), ic, briefs)
@@ -185,6 +185,48 @@ func TestAccentedNamesDelimiterTiesAndUTF16(t *testing.T) {
 	// checkbox answers come as "A, B"
 	r = run(t, "Name,Theme\nAnn,\"Space, Privacy\"\n", Config{Name: Cols{"Name"}, Brief: "Theme"}, []model.Brief{{ID: "priv", Label: "Privacy"}})
 	if r.People[0].Brief != "priv" {
+		t.Fatalf("%+v", r.People)
+	}
+}
+
+func TestSameNameStopsByDefaultAndSaysWhat(t *testing.T) {
+	_, err := Import(strings.NewReader("Name,Theme\nAnn Lee,A\nBo Fakeson,A\nann lee,B\n"), Config{Name: Cols{"Name"}}, nil)
+	if err == nil || !strings.Contains(err.Error(), "Ann Lee") || !strings.Contains(err.Error(), "separate") || !strings.Contains(err.Error(), "latest") {
+		t.Fatalf("%v", err)
+	}
+	if _, err := Import(strings.NewReader("Name\nA\n"), Config{Name: Cols{"Name"}, Duplicates: "maybe"}, nil); err == nil {
+		t.Fatal("accepted an unknown duplicates mode")
+	}
+}
+
+func TestSeparateMakesDifferentPeopleAndNeverGuessesATeammate(t *testing.T) {
+	in := "Name,Where,Friends\nAnn Lee,North,\nAnn Lee,South,\nBo Fakeson,North,Ann Lee\nCy Fakely,North,Ann Lee (2)\n"
+	r := run(t, in, Config{Name: Cols{"Name"}, With: Cols{"Friends"}, Duplicates: "separate"}, nil)
+	names := []string{r.People[0].Name, r.People[1].Name}
+	if names[0] != "Ann Lee" || names[1] != "Ann Lee (2)" || len(r.People) != 4 || r.People[0].ID == r.People[1].ID {
+		t.Fatalf("%+v", r.People)
+	}
+	if len(r.People[2].With) != 0 { // "Ann Lee" is two people: not guessed
+		t.Fatalf("guessed a teammate: %+v", r.People[2])
+	}
+	notes := strings.Join(r.Notes, "\n")
+	if !strings.Contains(notes, "2 people have that name") || !strings.Contains(notes, "told apart") {
+		t.Fatalf("notes: %s", notes)
+	}
+	if len(r.People[3].With) != 1 || r.People[3].With[0] != r.People[1].ID { // typed as listed
+		t.Fatalf("a name typed as listed should match: %+v", r.People[3])
+	}
+}
+
+func TestSeparateUsesTheDisambiguateColumn(t *testing.T) {
+	in := "Name,Where\nAnn Lee,North\nAnn Lee,South\nBo Fakeson,North\n"
+	r := run(t, in, Config{Name: Cols{"Name"}, Duplicates: "separate", Disambiguate: "Where"}, nil)
+	if r.People[0].Name != "Ann Lee (North)" || r.People[1].Name != "Ann Lee (South)" || r.People[2].Name != "Bo Fakeson" {
+		t.Fatalf("%+v", r.People)
+	}
+	// the same value for both falls back to numbers
+	r = run(t, "Name,Where\nAnn Lee,North\nAnn Lee,North\n", Config{Name: Cols{"Name"}, Duplicates: "separate", Disambiguate: "Where"}, nil)
+	if r.People[0].Name != "Ann Lee" || r.People[1].Name != "Ann Lee (2)" {
 		t.Fatalf("%+v", r.People)
 	}
 }

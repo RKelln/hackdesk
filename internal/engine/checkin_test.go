@@ -123,3 +123,21 @@ func TestCombineDesksOnlyAdds(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 }
+
+func TestSameNameWalkinsAreTwoPeopleWhenTheyHaveKeys(t *testing.T) {
+	a, b := NewState(), NewState()
+	a.Walkins = []Walkin{{ID: "w1", Name: "Sam Fakeson", Team: "t1", Key: "key-aaaa-1"}}
+	b.Walkins = []Walkin{{ID: "w1", Name: "Sam Fakeson", Team: "t1", Key: "key-bbbb-2"}, {ID: "w2", Name: "Sam Fakeson", Team: "t1", Key: "key-aaaa-1"}}
+	a.Combine(b)
+	if len(a.Walkins) != 2 {
+		t.Fatalf("%+v", a.Walkins)
+	}
+	// without keys the old rule holds: same name and team is the same person
+	c, d := NewState(), NewState()
+	c.Walkins = []Walkin{{ID: "w1", Name: "Sam", Team: "t1"}}
+	d.Walkins = []Walkin{{ID: "w1", Name: "Sam", Team: "t1"}}
+	c.Combine(d)
+	if len(c.Walkins) != 1 {
+		t.Fatalf("%+v", c.Walkins)
+	}
+}

@@ -179,3 +179,11 @@ func TestFilesArePrivateAndExpiryWipes(t *testing.T) {
 		t.Fatal("wipe left the folder")
 	}
 }
+
+func TestWalkinsWithTheSameNameAreSeparatePeople(t *testing.T) {
+	s := open(t, t.TempDir(), 0)
+	st, rej, _ := s.Apply([]Event{{Type: "walkin", Name: "Sam Fakeson", Team: "t1", Key: "key-aaaa-1"}, {Type: "walkin", Name: "Sam Fakeson", Team: "t1", Key: "key-bbbb-2"}})
+	if rej != 0 || len(st.Walkins) != 2 || st.Walkins[0].ID == st.Walkins[1].ID {
+		t.Fatalf("%d %+v", rej, st.Walkins)
+	}
+}

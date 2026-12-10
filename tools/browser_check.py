@@ -7,6 +7,7 @@ from playwright.sync_api import sync_playwright
 path = sys.argv[1]
 shot = sys.argv[2] if len(sys.argv) > 2 else None
 errors = []
+here = lambda pg: int(re.match(r"(\d+) here of", pg.inner_text("#count")).group(1))
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=os.environ.get("CHROME_PATH"))
     pg = b.new_page(viewport={"width": 1100, "height": 900})
@@ -47,6 +48,19 @@ with sync_playwright() as p:
     pg.click("#copy")
     clip = pg.evaluate("navigator.clipboard.readText()")
     assert clip.startswith("arrived:") and "Walk" not in clip, clip
+    # a walk-in with the name of a registered person who is not here yet: offered them first, but a walk-in is
+    # always a new person if that is what the desk says; two walk-ins with the same name are two people
+    cb = pg.locator('#teams .team input[data-id]:not(:checked)').first
+    same = cb.locator("xpath=..").locator(".n").evaluate("e => e.firstChild.textContent.trim()")
+    before = here(pg)
+    pg.fill("#wn", same); pg.click("#wadd")
+    assert "A registered person has this name" in pg.inner_text("#wres"), pg.inner_text("#wres")
+    pg.click("#wok")                                   # someone else with the same name
+    assert here(pg) == before + 1
+    pg.fill("#wn", same); pg.click("#wadd"); pg.click("#wok")   # and another
+    assert here(pg) == before + 2, (here(pg), before)
+    pg.fill("#wn", same); pg.click("#wadd"); pg.locator("[data-that]").first.click()   # now it is them
+    assert here(pg) == before + 3 and "Checked in" in pg.inner_text("#wres")
     if shot:
         pg.screenshot(path=shot, full_page=True)
     b.close()

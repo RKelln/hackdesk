@@ -162,7 +162,7 @@ $('suggest').onclick = () => {
   if (!m.length) { el.innerHTML = '<strong>No merges needed.</strong> Every team has ' + config.teamMin + ' or more here.'; return; }
   el.innerHTML = '<strong>Suggested merges</strong> (whole teams only, nobody is split). You decide.<ul class="plain">' + m.map(x => `<li>${esc(tLabel(x.from))} → ${esc(tLabel(x.into))} (${x.size} together) <button data-from="${esc(x.from)}" data-into="${esc(x.into)}">Record this</button></li>`).join('') + '</ul><button id="undo">Undo recorded merges</button>';
   el.querySelectorAll('[data-from]').forEach(b => b.onclick = () => { op({ type: 'merge', id: b.dataset.from, team: b.dataset.into }); render(); refreshWt(); b.parentElement.append(' recorded'); b.remove(); });
-  $('undo').onclick = () => { S.merged = {}; save(); render(); refreshWt(); el.hidden = true; };
+  $('undo').onclick = () => { for (const f of Object.keys(S.merged)) op({ type: 'unmerge', id: f }); render(); refreshWt(); el.hidden = true; };
 };
 $('wb').innerHTML = '<option value="">No preference</option>' + [...new Set(teams.map(t => t.brief).filter(Boolean))].map(b => `<option>${esc(b)}</option>`).join('');
 const refreshWt = () => { $('wt').innerHTML = '<option value="">No, find one for them</option>' + mergedView(teams, S.merged).map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join(''); };
@@ -170,7 +170,13 @@ $('wadd').onclick = () => {
   const name = $('wn').value.trim(); if (!name) { $('wn').focus(); return; }
   const tid = $('wt').value || placeWalkin($('wb').value, mergedView(teams, S.merged), S.arrived, config, S.walkins);
   if (!tid) { $('wres').textContent = 'Every team is full. Ask a team builder.'; return; }
-  $('wres').innerHTML = `${esc(name)} → <span class="big">${esc(tLabel(finalTeam(tid)))}</span> <button id="wok">Add them</button>`;
+  // Someone registered may have this name and not be ticked yet: offer them first. A walk-in is always
+  // a new person, so if it is someone else with the same name, carry on.
+  const plain = s => s.toLowerCase().replace(/\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').trim();
+  const same = roster.filter(p => !S.arrived[p.id] && plain(p.name) === plain(name));
+  const hint = same.length ? `<div class="note"><strong>A registered person has this name:</strong> ` + same.map(p => `${esc(p.name)} (${esc(tLabel(finalTeam(teamOf(p.id).id)))}) <button data-that="${esc(p.id)}">That is them: check in</button>`).join(' ') + ` If it is someone else, carry on.</div>` : '';
+  $('wres').innerHTML = `${hint}${esc(name)} → <span class="big">${esc(tLabel(finalTeam(tid)))}</span> <button id="wok">Add them</button>`;
+  document.querySelectorAll('[data-that]').forEach(b => b.onclick = () => { op({ type: 'arrive', id: b.dataset.that }); tell(byId[b.dataset.that].name, finalTeam(teamOf(b.dataset.that).id)); $('wn').value = ''; $('wres').textContent = 'Checked in.'; render(); });
   $('wok').onclick = () => { op({ type: 'walkin', key: rand(), name, brief: $('wb').value, team: tid }); $('wn').value = ''; $('wres').textContent = 'Added.'; tell(name, finalTeam(tid)); render(); };
 };
 $('copy').onclick = async () => {
@@ -192,11 +198,12 @@ $('addpaste').onclick = () => {
     if (o.k !== D.key) throw new Error('a different roster');
     if (!Array.isArray(o.a) || !Array.isArray(o.w) || o.a.length > 2000 || o.w.length > 500) throw new Error('not a desk list');
     const teamIds = new Set(teams.map(t => t.id));
-    const ws = o.w.map(w => ({ name: String(w && w.name || '').replace(/[\u0000-\u001f]/g, '').slice(0, 80).trim(), team: w && w.team, brief: typeof (w && w.brief) === 'string' ? w.brief.slice(0, 80) : '' }));
+    const ws = o.w.map(w => ({ name: String(w && w.name || '').replace(/[\u0000-\u001f]/g, '').slice(0, 80).trim(), team: w && w.team, brief: typeof (w && w.brief) === 'string' ? w.brief.slice(0, 80) : '', key: typeof (w && w.key) === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(w.key) ? w.key : '' }));
     if (ws.some(w => !w.name || !teamIds.has(w.team))) throw new Error('a walk-in is not valid');
     let n = 0;
     for (const id of o.a) if (typeof id === 'string' && byId[id] && !S.arrived[id]) { S.arrived[id] = true; n++; }
-    for (const w of ws) if (!S.walkins.some(x => x.name === w.name && x.team === w.team)) { S.walkins.push({ ...w, id: 'w' + (S.walkins.length + 1) }); n++; }
+    // Two walk-ins with the same name are two people: they are told apart by their key (older desk lists have none).
+    for (const w of ws) if (!S.walkins.some(x => w.key ? x.key === w.key : (!x.key && x.name === w.name && x.team === w.team))) { S.walkins.push({ ...w, id: 'w' + (S.walkins.length + 1) }); n++; }
     $('pres').textContent = n + ' new arrival' + (n === 1 ? '' : 's') + ' added.'; $('paste').value = ''; save(); render();
   } catch (e) { $('pres').textContent = 'That did not work (' + e.message + '). Copy it again from the other desk.'; }
 };

@@ -13,6 +13,9 @@ type Walkin struct {
 	Name  string `json:"name"`
 	Brief string `json:"brief,omitempty"`
 	Team  string `json:"team"`
+	// Key is chosen by the desk that added them. Two walk-ins with the same name are two people, told
+	// apart by it; a list with no keys falls back to name and team.
+	Key string `json:"key,omitempty"`
 }
 
 // State is what check-in records. Arrivals are only ever added, so two desks can be combined by
@@ -55,7 +58,9 @@ func (s *State) Combine(o *State) int {
 	for _, w := range o.Walkins {
 		dup := false
 		for _, x := range s.Walkins {
-			if x.Name == w.Name && x.Team == w.Team {
+			if w.Key != "" {
+				dup = dup || x.Key == w.Key
+			} else if x.Key == "" && x.Name == w.Name && x.Team == w.Team {
 				dup = true
 			}
 		}
