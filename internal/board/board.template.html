@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>__TITLE__</title>
+<style>
+  :root { --ink:#1b1b1b; --bg:#fafaf7; --card:#fff; --line:#c9c9c0; --low:#b3261e; --lowbg:#fdecea; --ok:#1d6b3a; --okbg:#e8f4ec; --mark:#fff3bf; }
+  * { box-sizing: border-box; }
+  body { font: 20px/1.4 system-ui, sans-serif; color: var(--ink); background: var(--bg); margin: 0; padding: 16px; }
+  h1 { font-size: 26px; margin: 0 0 4px; }
+  header { display:flex; flex-wrap:wrap; gap:12px 24px; align-items:center; margin-bottom:12px; }
+  .count { font-size: 24px; font-weight: 700; }
+  button { font: inherit; padding: 10px 16px; border: 2px solid var(--ink); background: #fff; border-radius: 8px; cursor: pointer; min-height: 48px; }
+  button.primary { background: var(--ink); color: #fff; }
+  input, select { font: inherit; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 8px; min-height: 48px; }
+  input[type=text] { width: min(28em, 100%); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin: 8px 0; }
+  .teams { display:grid; grid-template-columns: repeat(auto-fill, minmax(21em, 1fr)); gap: 12px; margin-top: 12px; }
+  .team { background: var(--card); border: 3px solid var(--line); border-radius: 12px; padding: 10px 14px; }
+  .team.low { border-color: var(--low); background: var(--lowbg); }
+  .team.ok { border-color: var(--ok); }
+  .team h2 { font-size: 21px; margin: 0; display:flex; justify-content:space-between; gap:8px; }
+  .brief { font-size: 16px; color: #555; }
+  .tag { font-size: 15px; font-weight:700; padding: 1px 8px; border-radius: 99px; border: 2px solid currentColor; white-space: nowrap; }
+  .tag.low { color: var(--low); } .tag.ok { color: var(--ok); }
+  label.m { display:flex; gap:10px; align-items:center; padding: 6px 4px; border-top: 1px solid #eee; cursor:pointer; }
+  label.m input { width: 28px; height: 28px; min-height: 0; flex: none; }
+  label.m .n { flex:1; } label.m small { color:#555; }
+  label.m.here { background: var(--okbg); }
+  .panel { background:#fff; border:2px solid var(--line); border-radius:12px; padding:10px 14px; margin: 10px 0; }
+  .hit { background: var(--mark); }
+  .note { font-size: 16px; color:#444; }
+  ul.plain { margin: 4px 0; padding-left: 22px; }
+  .printonly { display:none; }
+  @media print {
+    body { font-size: 12pt; padding: 0; background:#fff; } .noprint { display:none !important; } .printonly { display:block; }
+    .team { break-inside: avoid; border: 1px solid #000; } table { border-collapse: collapse; width:100%; } td, th { border-bottom:1px solid #999; padding:3px 6px; text-align:left; }
+  }
+</style>
+</head>
+<body>
+<header class="noprint">
+  <div><h1>__TITLE__</h1><div class="note">Works offline. Ticks are saved in this browser only. Names stay on this device.</div></div>
+  <div class="count" id="count" aria-live="polite"></div>
+</header>
+
+<div class="panel noprint">
+  <div class="row"><label for="q"><strong>Find someone</strong></label>
+    <input type="text" id="q" placeholder="Type part of a name" autocomplete="off" aria-controls="hits"></div>
+  <div id="hits" aria-live="polite"></div>
+</div>
+
+<div class="row noprint">
+  <button id="suggest" class="primary">Who should merge? (at __MERGETIME__)</button>
+  <button id="print">Print lists</button>
+  <button id="copy">Copy arrivals (no names)</button>
+  <button id="share">Copy my desk's arrivals (for another desk)</button>
+  <button id="save">Save a backup file</button>
+  <label class="note">Load backup <input type="file" id="load" accept="application/json"></label>
+  <button id="reset">Start over</button>
+</div>
+<div class="panel noprint"><strong>More than one desk?</strong> Press the copy button on the other desk, paste here, and add. Ticks only ever get added, so desks never clash.
+  <div class="row"><input type="text" id="paste" placeholder="Paste the other desk's arrivals here" aria-label="Paste another desk's arrivals"><button id="addpaste">Add them</button></div><div id="pres" class="note" aria-live="polite"></div></div>
+<div id="merges" class="panel noprint" hidden></div>
+
+<div class="panel noprint">
+  <strong>Walk-in</strong> (not on the list)
+  <div class="row"><label for="wn">Name</label><input type="text" id="wn" autocomplete="off">
+    <label for="wb">Interest</label><select id="wb"></select>
+    <label for="wt">Joining a team?</label><select id="wt"></select>
+    <button id="wadd">Find a team</button></div>
+  <div id="wres" aria-live="polite"></div>
+</div>
+
+<div class="teams noprint" id="teams"></div>
+
+<section class="printonly" id="print-area"></section>
+
+<script id="data" type="application/json">__DATA__</script>
+<script>
+__ENGINE__
+const D = JSON.parse(document.getElementById('data').textContent);
+const { roster, teams, config } = D;
+const byId = Object.fromEntries(roster.map(p => [p.id, p]));
+const KEY = 'checkin-board:' + D.key;
+let S = { arrived: {}, walkins: [], merged: {} };
+try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+const teamOf = id => teams.find(t => t.members.includes(id));
+const tLabel = id => { const v = mergedView(teams, S.merged).find(t => t.id === id); return v ? v.label : id; };
+const finalTeam = id => { while (S.merged[id]) id = S.merged[id]; return id; };
+
+function render() {
+  const total = roster.length + S.walkins.length;
+  const here = Object.keys(S.arrived).filter(k => S.arrived[k]).length + S.walkins.length;
+  $('count').textContent = here + ' here of ' + total + ' expected';
+  const groups = {};
+  for (const t of teams) (groups[finalTeam(t.id)] = groups[finalTeam(t.id)] || []).push(t);
+  $('teams').innerHTML = Object.entries(groups).map(([head, parts]) => {
+    const size = parts.reduce((n, t) => n + present(t, S.arrived, S.walkins), 0);
+    const together = parts.every(t => t.together);
+    const low = !together && size < config.teamMin;
+    const exp = parts.reduce((n, t) => n + (t.expected || 0), 0);
+    const title = parts.length > 1 ? parts.map(t => t.label).join(' + ') : parts[0].label;
+    const rows = parts.flatMap(t => [
+      ...t.members.map(id => { const p = byId[id], extra = [p.note, p.brief && !(t.brief || '').includes(p.brief) ? p.brief : ''].filter(Boolean).join(' · '); return `<label class="m ${S.arrived[id] ? 'here' : ''}"><input type="checkbox" data-id="${esc(id)}" ${S.arrived[id] ? 'checked' : ''}><span class="n">${esc(p.name)} ${extra ? '<small>' + esc(extra) + '</small>' : ''}</span></label>`; }),
+      ...S.walkins.filter(w => w.team === t.id).map(w => `<label class="m here"><input type="checkbox" checked disabled><span class="n">${esc(w.name)} <small>walk-in</small></span></label>`)
+    ]).join('');
+    return `<section class="team ${low ? 'low' : 'ok'}" aria-label="${esc(title)}"><h2><span>${esc(title)}</span><span class="tag ${low ? 'low' : 'ok'}">${size} here${low ? ' · needs ' + (config.teamMin - size) + ' more' : together && size < config.teamMin ? ' · came together, any size is fine' : ''}</span></h2>
+      <div class="brief">${esc(parts.map(t => t.brief).filter(Boolean).join(' / ') || 'No interest given')}${exp ? ' · ' + exp + ' named but not on the list' : ''}</div>${rows}</section>`;
+  }).join('');
+  document.querySelectorAll('#teams input[data-id]').forEach(cb => cb.onchange = () => { S.arrived[cb.dataset.id] = cb.checked; save(); render(); search(); });
+  save();
+}
+
+function search() {
+  const q = $('q').value.trim().toLowerCase();
+  if (!q) { $('hits').innerHTML = ''; return; }
+  const hits = roster.filter(p => p.name.toLowerCase().includes(q)).slice(0, 8);
+  $('hits').innerHTML = hits.length ? hits.map(p => { const t = teamOf(p.id); return `<div class="row"><span class="hit">${esc(p.name)}</span> <span>→ ${esc(tLabel(finalTeam(t.id)))}</span> ${S.arrived[p.id] ? '<strong>here</strong>' : `<button data-in="${esc(p.id)}">Check in</button>`}</div>`; }).join('') : '<div class="note">No match. Try fewer letters, or add them as a walk-in below.</div>';
+  document.querySelectorAll('[data-in]').forEach(b => b.onclick = () => { S.arrived[b.dataset.in] = true; save(); render(); $('q').value = ''; search(); $('q').focus(); });
+}
+
+$('q').oninput = search;
+$('suggest').onclick = () => {
+  const m = suggestMerges(mergedView(teams, S.merged), S.arrived, config, S.walkins);
+  const el = $('merges'); el.hidden = false;
+  if (!m.length) { el.innerHTML = '<strong>No merges needed.</strong> Every team has ' + config.teamMin + ' or more here.'; return; }
+  el.innerHTML = '<strong>Suggested merges</strong> (whole teams only, nobody is split). You decide.<ul class="plain">' + m.map(x => `<li>${esc(tLabel(x.from))} → ${esc(tLabel(x.into))} (${x.size} together) <button data-from="${esc(x.from)}" data-into="${esc(x.into)}">Record this</button></li>`).join('') + '</ul><button id="undo">Undo recorded merges</button>';
+  el.querySelectorAll('[data-from]').forEach(b => b.onclick = () => { S.merged[b.dataset.from] = b.dataset.into; save(); render(); refreshWt(); b.parentElement.append(' recorded'); b.remove(); });
+  $('undo').onclick = () => { S.merged = {}; save(); render(); refreshWt(); el.hidden = true; };
+};
+$('wb').innerHTML = '<option value="">No preference</option>' + [...new Set(teams.map(t => t.brief).filter(Boolean))].map(b => `<option>${esc(b)}</option>`).join('');
+const refreshWt = () => { $('wt').innerHTML = '<option value="">No, find one for them</option>' + mergedView(teams, S.merged).map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join(''); };
+$('wadd').onclick = () => {
+  const name = $('wn').value.trim(); if (!name) { $('wn').focus(); return; }
+  const tid = $('wt').value || placeWalkin($('wb').value, mergedView(teams, S.merged), S.arrived, config, S.walkins);
+  if (!tid) { $('wres').textContent = 'Every team is full. Ask a team builder.'; return; }
+  $('wres').innerHTML = `${esc(name)} → <strong>${esc(tLabel(finalTeam(tid)))}</strong> <button id="wok">Add them</button>`;
+  $('wok').onclick = () => { S.walkins.push({ id: 'w' + (S.walkins.length + 1), name, brief: $('wb').value, team: tid }); $('wn').value = ''; $('wres').textContent = 'Added.'; save(); render(); };
+};
+$('copy').onclick = async () => {
+  const ids = Object.keys(S.arrived).filter(k => S.arrived[k]).sort();
+  const text = 'arrived: ' + ids.join(' ') + '\nwalk-ins: ' + S.walkins.map(w => (w.brief || '-') + '>' + w.team).join(' ');
+  try { await navigator.clipboard.writeText(text); $('copy').textContent = 'Copied'; } catch (e) { prompt('Copy this', text); }
+  setTimeout(() => $('copy').textContent = 'Copy arrivals (no names)', 1500);
+};
+$('share').onclick = async () => {
+  const text = 'DESK ' + JSON.stringify({ k: D.key, a: Object.keys(S.arrived).filter(k => S.arrived[k]), w: S.walkins });
+  try { await navigator.clipboard.writeText(text); $('share').textContent = 'Copied'; } catch (e) { prompt('Copy this', text); }
+  setTimeout(() => $('share').textContent = "Copy my desk's arrivals (for another desk)", 1500);
+};
+$('addpaste').onclick = () => {
+  const t = $('paste').value.trim();
+  try {
+    if (!t.startsWith('DESK ')) throw new Error('not from the board');
+    const o = JSON.parse(t.slice(5));
+    if (o.k !== D.key) throw new Error('a different roster');
+    let n = 0;
+    for (const id of o.a) if (byId[id] && !S.arrived[id]) { S.arrived[id] = true; n++; }
+    for (const w of o.w) if (!S.walkins.some(x => x.name === w.name && x.team === w.team)) { S.walkins.push({ ...w, id: 'w' + (S.walkins.length + 1) }); n++; }
+    $('pres').textContent = n + ' new arrival' + (n === 1 ? '' : 's') + ' added.'; $('paste').value = ''; save(); render();
+  } catch (e) { $('pres').textContent = 'That did not work (' + e.message + '). Copy it again from the other desk.'; }
+};
+$('save').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = 'checkin-backup.json'; a.click(); };
+$('load').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { S = Object.assign({ arrived: {}, walkins: [], merged: {} }, JSON.parse(t)); save(); render(); }); };
+$('reset').onclick = () => { if (confirm('Clear every tick on this device?')) { S = { arrived: {}, walkins: [], merged: {} }; save(); render(); $('merges').hidden = true; } };
+$('print').onclick = () => {
+  const sorted = [...roster].sort((a, b) => a.name.localeCompare(b.name));
+  $('print-area').innerHTML = '<h1>' + esc(D.title) + ': alphabetical</h1><table><tr><th></th><th>Name</th><th>Team</th></tr>' + sorted.map(p => `<tr><td>${S.arrived[p.id] ? '✔' : '☐'}</td><td>${esc(p.name)}</td><td>${esc(tLabel(finalTeam(teamOf(p.id).id)))}</td></tr>`).join('') + '</table><h1 style="break-before:page">By team</h1>' +
+    teams.map(t => `<h2>${esc(t.label)}${t.brief ? ' · ' + esc(t.brief) : ''}${S.merged[t.id] ? ' → ' + esc(tLabel(finalTeam(t.id))) : ''}</h2><ul class="plain">${t.members.map(id => `<li>${S.arrived[id] ? '✔' : '☐'} ${esc(byId[id].name)}</li>`).join('')}</ul>`).join('');
+  window.print();
+};
+refreshWt();
+render();
+</script>
+</body>
+</html>

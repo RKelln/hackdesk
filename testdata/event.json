@@ -1,0 +1,13 @@
+{
+  "title": "Sample hackathon check-in",
+  "teamMin": 4, "teamTarget": 5, "teamMax": 6, "mergeTime": "10:15",
+  "briefs": [
+    {"id": "priv", "label": "Privacy", "near": ["sec"]},
+    {"id": "sec", "label": "Security", "near": ["priv"]},
+    {"id": "access", "label": "Access to Information", "near": ["priv"]}
+  ],
+  "import": {
+    "name": "Name", "brief": "Theme", "role": "Role", "with": "Teammates",
+    "closed": {"column": "Participation", "contains": "already have a team"}
+  }
+}

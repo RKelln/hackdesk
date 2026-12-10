@@ -1,0 +1,85 @@
+// Placement engine for a check-in board. Pure functions, no I/O, no network.
+// Runs in Node (tests, build) and is copied into the board page (see build_board.mjs).
+//
+// Data (all plain objects):
+//   config  { teamMin, teamMax }
+//   team    { id, label, brief, members: [personId], expected: number, merge: [teamId], together: bool }
+//             together = they arrived as a team; any size is fine, so they are never flagged low or merged away
+//             expected = people named by the team who are not on the roster (may or may not come)
+//   arrived { [personId]: true }  plus  extra walk-ins live in `walkins`
+//   walkin  { id, name, brief, team }
+// Rules (Ryan, 2026-12-09): a team that arrives together is never split; a team under teamMin
+// present at the merge time joins another whole team. The engine only suggests; people decide.
+
+export function present(team, arrived, walkins = []) {
+  let n = 0;
+  const ids = team.ids || [team.id];
+  for (const id of team.members) if (arrived[id]) n++;
+  for (const w of walkins) if (ids.includes(w.team)) n++;
+  return n;
+}
+
+// Teams as they stand after the merges people recorded ({from: into}). A merged team keeps every
+// member of its parts (nobody is split), lists the parts in `ids`, and takes the parts' neighbours.
+export function mergedView(teams, merged = {}) {
+  const head = id => { const seen = new Set(); while (merged[id] && !seen.has(id)) { seen.add(id); id = merged[id]; } return id; };
+  const out = new Map();
+  for (const t of teams) {
+    const h = head(t.id);
+    const u = out.get(h) || { id: h, label: [], brief: [], members: [], expected: 0, merge: [], ids: [], together: true };
+    u.together = u.together && !!t.together;
+    u.label.push(t.label); if (t.brief) u.brief.push(t.brief);
+    u.members.push(...t.members); u.expected += t.expected || 0;
+    u.merge.push(...(t.merge || [])); u.ids.push(t.id);
+    out.set(h, u);
+  }
+  return [...out.values()].map(u => ({ ...u, label: u.label.join(' + '), brief: [...new Set(u.brief)].join(' / '),
+    merge: [...new Set(u.merge.map(head).filter(x => x !== u.id))] }));
+}
+
+export function status(team, arrived, config, walkins = []) {
+  const p = present(team, arrived, walkins);
+  return { id: team.id, present: p, listed: team.members.length, expected: team.expected || 0, low: !team.together && p < config.teamMin, full: p >= config.teamMax };
+}
+
+// Walk-in goes to a team of their brief with room; otherwise any team with room.
+// Low teams come first (they need people), then the team with the fewest present.
+export function placeWalkin(brief, teams, arrived, config, walkins = []) {
+  const rows = teams.map((t, i) => ({ t, i, s: status(t, arrived, config, walkins) })).filter(r => !r.s.full);
+  if (!rows.length) return null;
+  const rank = r => [r.t.brief === brief ? 0 : 1, r.s.low ? 0 : 1, r.s.present, r.i];
+  rows.sort((a, b) => { const x = rank(a), y = rank(b); for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] - y[k]; return 0; });
+  return rows[0].t.id;
+}
+
+// Suggest whole-team merges so no team is under teamMin. Returns [{from, into, size}].
+// Lowest team first; it joins the first neighbour in its list that is itself low (so two weak
+// teams make one viable team), else the first neighbour that exists. Merged teams are never
+// split and are not merged again in the same pass unless still low.
+export function suggestMerges(teams, arrived, config, walkins = []) {
+  const live = new Map(teams.map(t => [t.id, { id: t.id, merge: t.merge || [], size: present(t, arrived, walkins), parts: [t.id], together: !!t.together }]));
+  const out = [];
+  const resolve = id => { while (id && !live.has(id)) id = out.find(m => m.from === id)?.into; return id; };
+  for (;;) {
+    const lows = [...live.values()].filter(u => !u.together && u.size < config.teamMin).sort((a, b) => a.size - b.size);
+    if (!lows.length || live.size < 2) break;
+    const u = lows[0];
+    const options = [...new Set(u.merge.map(resolve).filter(id => id && id !== u.id && live.has(id)))];
+    const others = [...live.values()].filter(v => v.id !== u.id);
+    let target = options.map(id => live.get(id)).find(v => v.size < config.teamMin)
+      || options.map(id => live.get(id)).find(v => v.size + u.size <= config.teamMax)
+      || options.map(id => live.get(id))[0]
+      || others.sort((a, b) => a.size - b.size)[0];
+    if (!target) break;
+    target.size += u.size;
+    target.parts.push(...u.parts);
+    live.delete(u.id);
+    out.push({ from: u.id, into: target.id, size: target.size });
+  }
+  return out;
+}
+
+// Everyone on the roster who has not arrived, by team (for the "who are we missing" list).
+export function missing(teams, arrived) {
+  return teams.map(t => ({ id: t.id, ids: t.members.filter(id => !arrived[id]) })).filter(r => r.ids.length);
+}

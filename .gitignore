@@ -1,0 +1,9 @@
+/hackdesk
+/hackdesk.exe
+dist/
+bin/
+*.test
+*.out
+# Real events hold real names. Keep event folders out of this repo.
+/events/
+/private/
