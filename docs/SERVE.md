@@ -1,4 +1,4 @@
-# `hackdesk serve`: design and threat model (not built)
+# `hackdesk serve`: design and threat model (shelved)
 
 Status: design, revised after a security review. Nothing here exists in code. The offline board
 already works with no server and makes no network request (a content security policy now enforces
@@ -76,8 +76,12 @@ file existed), the old version kept as `.bak` at the same mode, a CSP with `conn
 "clear every tick and walk-in name on this device" button that also removes the saved copy, validation
 of pasted desk strings and backup files, a cycle guard on merges.
 
-Still to do: `hackdesk board --encrypt` (AES-GCM, key from a passphrase, decrypted in memory by the
-page), so a lost or forwarded file is useless; expiry timestamp on the saved state; a "shred the
+Done: `hackdesk board --encrypt` (AES-256-GCM, key from a passphrase by PBKDF2, decrypted in memory by the
+page), so a lost or forwarded file shows nothing. The passphrase is made and shown once, or read from
+`--passphrase-file`. Opening needs a browser with WebCrypto (Chrome; file:// works there; Safari on a
+file may not, so test the library MacBooks, or serve the file over https).
+
+Still to do: expiry timestamp on the saved state; a "shred the
 printout" line on the print view.
 
 ## Open questions

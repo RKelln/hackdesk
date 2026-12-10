@@ -16,7 +16,7 @@ hackdesk plan                         # roster.json -> teams.json, with notes on
 hackdesk facts                        # the roster without names, for an assistant to read
 hackdesk check                        # nobody lost or doubled; sizes; seats free for walk-ins
 hackdesk move --to t2 p5 p7           # a small change to a finished plan
-hackdesk board                        # teams -> board.html: an offline check-in board
+hackdesk board [--encrypt]            # teams -> board.html: an offline check-in board; --encrypt locks the names
 ```
 
 Team sizes are settings: `teamMin` (default 3), `teamIdeal` (5), `teamMax` (6), and `walkInReserve`

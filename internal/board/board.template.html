@@ -39,9 +39,13 @@
     body { font-size: 12pt; padding: 0; background:#fff; } .noprint { display:none !important; } .printonly { display:block; }
     .team { break-inside: avoid; border: 1px solid #000; } table { border-collapse: collapse; width:100%; } td, th { border-bottom:1px solid #999; padding:3px 6px; text-align:left; }
   }
+  body.locked > *:not(#lock) { display: none; }
+  #lock { max-width: 36em; margin: 3em auto; }
+  #lock input { font: inherit; padding: 8px; width: 100%; margin: 8px 0; }
 </style>
 </head>
 <body>
+<div id="lock" class="panel" hidden><h1>__TITLE__</h1><p>This board is locked. It holds names, so the file is encrypted. Type the passphrase to open it. Nothing leaves this device.</p><label for="pass">Passphrase</label><input type="password" id="pass" autocomplete="off"><button id="unlock" class="primary">Open</button><div id="lockmsg" class="note" aria-live="polite"></div></div>
 <header class="noprint">
   <div><h1>__TITLE__</h1><div class="note">Works offline. Ticks are saved in this browser only. Names stay on this device.</div></div>
   <div class="count" id="count" aria-live="polite"></div>
@@ -82,7 +86,8 @@
 <script id="data" type="application/json">__DATA__</script>
 <script>
 __ENGINE__
-const D = JSON.parse(document.getElementById('data').textContent);
+const RAW = JSON.parse(document.getElementById('data').textContent);
+function start(D) {
 const { roster, teams, config } = D;
 const byId = Object.fromEntries(roster.map(p => [p.id, p]));
 const KEY = 'checkin-board:' + D.key;
@@ -184,6 +189,32 @@ $('print').onclick = () => {
 };
 refreshWt();
 render();
+}
+
+const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function decrypt(pass) {
+  const km = await crypto.subtle.importKey('raw', new TextEncoder().encode(pass), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: b64(RAW.salt), iterations: RAW.iter, hash: 'SHA-256' }, km, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(RAW.iv) }, key, b64(RAW.ct));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+if (!RAW.enc) start(RAW);
+else {
+  const L = document.getElementById('lock');
+  document.body.classList.add('locked'); L.hidden = false;
+  const go = async () => {
+    const msg = document.getElementById('lockmsg');
+    if (!window.crypto || !crypto.subtle) { msg.textContent = 'This browser cannot decrypt a local file. Use Chrome, or open the board from an https address.'; return; }
+    msg.textContent = 'Opening...';
+    try {
+      const D = await decrypt(document.getElementById('pass').value);
+      document.getElementById('pass').value = '';
+      L.hidden = true; document.body.classList.remove('locked'); start(D);
+    } catch (e) { msg.textContent = 'That passphrase did not open it. Check it and try again.'; }
+  };
+  document.getElementById('unlock').onclick = go;
+  document.getElementById('pass').onkeydown = e => { if (e.key === 'Enter') go(); };
+}
 </script>
 </body>
 </html>

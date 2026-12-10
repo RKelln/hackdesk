@@ -1,8 +1,12 @@
 package board
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -58,5 +62,45 @@ func TestCSPHashMatchesTheScript(t *testing.T) {
 	want := "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
 	if !strings.Contains(html, "script-src '"+want+"'") || !strings.Contains(html, "connect-src 'none'") {
 		t.Fatal("the policy does not name this page's script")
+	}
+}
+
+func TestEncryptedBoardHidesNamesAndOpensWithThePassphrase(t *testing.T) {
+	html, err := BuildEncrypted(ps, []model.Team{{ID: "t1", Label: "Team 1", Members: []string{"p1", "p2"}}}, cfg, "correct-horse-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(html, "Fakelee") || strings.Contains(html, "Fakeson") || strings.Contains(html, "Alpha") {
+		t.Fatal("names or briefs are readable in an encrypted board")
+	}
+	i := strings.Index(html, `"enc"`)
+	if i < 0 {
+		t.Fatal("no encrypted blob")
+	}
+	start := strings.LastIndex(html[:i], "{")
+	var m map[string]any
+	end := start + strings.Index(html[start:], "}") + 1
+	if err := json.Unmarshal([]byte(html[start:end]), &m); err != nil {
+		t.Fatal(err)
+	}
+	dec := func(pass string) ([]byte, error) {
+		salt, _ := base64.StdEncoding.DecodeString(m["salt"].(string))
+		iv, _ := base64.StdEncoding.DecodeString(m["iv"].(string))
+		ct, _ := base64.StdEncoding.DecodeString(m["ct"].(string))
+		key, _ := pbkdf2.Key(sha256.New, pass, salt, int(m["iter"].(float64)), 32)
+		b, _ := aes.NewCipher(key)
+		g, _ := cipher.NewGCM(b)
+		return g.Open(nil, iv, ct, nil)
+	}
+	if _, err := dec("wrong"); err == nil {
+		t.Fatal("opened with the wrong passphrase")
+	}
+	plain, err := dec("correct-horse-1")
+	if err != nil || !strings.Contains(string(plain), "Ann Fakelee") {
+		t.Fatalf("%v %s", err, plain)
+	}
+	// the policy still names the page's script, and still allows no network
+	if !strings.Contains(html, "connect-src 'none'") {
+		t.Fatal("no policy")
 	}
 }

@@ -3,6 +3,10 @@
 package board
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/pbkdf2"
+	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
 	"encoding/base64"
@@ -32,6 +36,13 @@ var exportWord = regexp.MustCompile(`(?m)^export `)
 
 // Build returns the HTML. It refuses a plan that loses or doubles a person.
 func Build(people []model.Person, teams []model.Team, cfg model.Config) (string, error) {
+	return BuildEncrypted(people, teams, cfg, "")
+}
+
+// BuildEncrypted is Build with the roster and teams encrypted (AES-256-GCM, key from the passphrase
+// by PBKDF2-SHA256), so a board file that is emailed or lost shows nothing without the passphrase.
+// The page decrypts it in memory. An empty passphrase leaves the data readable.
+func BuildEncrypted(people []model.Person, teams []model.Team, cfg model.Config, pass string) (string, error) {
 	cfg = cfg.WithDefaults()
 	label := map[string]string{}
 	for _, b := range cfg.Briefs {
@@ -84,7 +95,13 @@ func Build(people []model.Person, teams []model.Team, cfg model.Config) (string,
 		"config": map[string]int{"teamMin": cfg.TeamMin, "teamMax": cfg.TeamMax},
 		"roster": roster, "teams": teams,
 	})
-	safe := strings.ReplaceAll(string(data), "<", `<`)
+	if pass != "" {
+		var err error
+		if data, err = seal(data, pass); err != nil {
+			return "", err
+		}
+	}
+	safe := string(data) // json.Marshal already escapes < > & as \u00xx, so nothing can close the script tag
 	clean := strings.NewReplacer("<", "", ">", "", "&", "", `"`, "", "__", "")
 	title := clean.Replace(cfg.Title)
 	mt := clean.Replace(cfg.MergeTime)
@@ -103,4 +120,32 @@ func Build(people []model.Person, teams []model.Team, cfg model.Config) (string,
 	out = strings.Replace(out, "__CSPHASH__", "sha256-"+base64.StdEncoding.EncodeToString(h[:]), 1)
 	out = strings.Replace(out, "__DATA__", safe, 1)
 	return out, nil
+}
+
+// PBKDF2Iterations is the work factor for the passphrase (OWASP 2023 figure for SHA-256).
+const PBKDF2Iterations = 600000
+
+func seal(plain []byte, pass string) ([]byte, error) {
+	salt := make([]byte, 16)
+	iv := make([]byte, 12)
+	if _, err := rand.Read(salt); err != nil {
+		return nil, err
+	}
+	if _, err := rand.Read(iv); err != nil {
+		return nil, err
+	}
+	key, err := pbkdf2.Key(sha256.New, pass, salt, PBKDF2Iterations, 32)
+	if err != nil {
+		return nil, err
+	}
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	gcm, err := cipher.NewGCM(blk)
+	if err != nil {
+		return nil, err
+	}
+	b := base64.StdEncoding.EncodeToString
+	return json.Marshal(map[string]any{"enc": 1, "iter": PBKDF2Iterations, "salt": b(salt), "iv": b(iv), "ct": b(gcm.Seal(nil, iv, plain, nil))})
 }

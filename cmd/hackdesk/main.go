@@ -2,6 +2,7 @@
 package main
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -31,7 +32,7 @@ const usage = `hackdesk: run a community hackathon.
   hackdesk facts                        the roster without names (for an assistant to read)
   hackdesk check                        check teams.json: nobody lost or doubled, sizes, walk-in seats
   hackdesk move --to t2 p5 p7           move people between teams (or --new "Label"); --force for closed groups
-  hackdesk board                        build the offline check-in board (board.html)
+  hackdesk board [--encrypt]            build the offline check-in board (board.html); --encrypt locks the names
   hackdesk version
 
 Files (in the current folder; change with flags): event.json, roster.json, teams.json.
@@ -227,6 +228,8 @@ func cmdBoard(args []string) error {
 	roster := fs.String("roster", "roster.json", "the roster")
 	teams := fs.String("teams", "teams.json", "the teams")
 	out := fs.String("out", "board.html", "where to write the board")
+	encrypt := fs.Bool("encrypt", false, "encrypt the names in the file; a passphrase is made and shown once")
+	passFile := fs.String("passphrase-file", "", "with --encrypt: read the passphrase from this file instead of making one")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -238,15 +241,60 @@ func cmdBoard(args []string) error {
 			return err
 		}
 	}
-	html, err := board.Build(people, ts, ev.Config)
+	pass := ""
+	generated := false
+	if *encrypt || *passFile != "" {
+		if *passFile != "" {
+			b, err := os.ReadFile(*passFile)
+			if err != nil {
+				return err
+			}
+			pass = strings.TrimSpace(string(b))
+			if len(pass) < 8 {
+				return fmt.Errorf("the passphrase in %s is shorter than 8 characters", *passFile)
+			}
+		} else {
+			var err error
+			if pass, err = newPassphrase(); err != nil {
+				return err
+			}
+			generated = true
+		}
+	}
+	html, err := board.BuildEncrypted(people, ts, ev.Config, pass)
 	if err != nil {
 		return err
 	}
 	if err := writeFile(*out, []byte(html), 0o600); err != nil {
 		return err
 	}
-	fmt.Printf("Wrote %s (%d people, %d teams). It holds real names: keep it private.\n", *out, len(people), len(ts))
+	if pass == "" {
+		fmt.Printf("Wrote %s (%d people, %d teams). It holds real names in the clear: keep it private, or use --encrypt.\n", *out, len(people), len(ts))
+		return nil
+	}
+	fmt.Printf("Wrote %s (%d people, %d teams), names encrypted.\n", *out, len(people), len(ts))
+	if generated {
+		fmt.Printf("\nPassphrase (shown once; give it to the desks by a different route than the file):\n\n    %s\n\n", pass)
+	}
 	return nil
+}
+
+// newPassphrase makes 20 random characters from an alphabet without look-alikes, in groups of five
+// (about 100 bits), easy to read out and type.
+func newPassphrase() (string, error) {
+	const alpha = "abcdefghjkmnpqrstuvwxyz23456789"
+	b := make([]byte, 20)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	var sb strings.Builder
+	for i, x := range b {
+		if i > 0 && i%5 == 0 {
+			sb.WriteByte('-')
+		}
+		sb.WriteByte(alpha[int(x)%len(alpha)])
+	}
+	return sb.String(), nil
 }
 
 // saveBriefs writes derived briefs into event.json and keeps every other setting as it was.
