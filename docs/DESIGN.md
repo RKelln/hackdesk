@@ -75,3 +75,13 @@ people.
 - Licence and repo home (author's call).
 - How much of the check-in logic should live only in Go once the server exists.
 - Whether "theme near" lists should be learned from a past event instead of hand-written.
+
+## Review log (2026-12-09)
+
+Two Sonnet reviews, a code review and a security review of the serve design and the board. Fixed from
+them: board got zero sizes when `event.json` left them out; empty teams from unsplittable groups;
+Go/JS drift (merging into small closed groups, exact brief matching, nil maps and merges in `Combine`);
+accented names cut in half; delimiter ties and UTF-16; `move` deleting existing teams; files
+overwritten silently and left world-readable; flags after ids in `move`; board content security
+policy; paste and backup validation; merge cycle guard. Not fixed: duplicate names merge into one
+person (documented); Go and JS engines are still two copies, so fixtures should be shared (roadmap).

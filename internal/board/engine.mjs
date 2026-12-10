@@ -47,7 +47,7 @@ export function status(team, arrived, config, walkins = []) {
 export function placeWalkin(brief, teams, arrived, config, walkins = []) {
   const rows = teams.map((t, i) => ({ t, i, s: status(t, arrived, config, walkins) })).filter(r => !r.s.full);
   if (!rows.length) return null;
-  const rank = r => [r.t.brief === brief ? 0 : 1, r.s.low ? 0 : 1, r.s.present, r.i];
+  const rank = r => [brief && (r.t.brief || '').split(' / ').includes(brief) ? 0 : 1, r.s.low ? 0 : 1, r.s.present, r.i];
   rows.sort((a, b) => { const x = rank(a), y = rank(b); for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] - y[k]; return 0; });
   return rows[0].t.id;
 }
@@ -66,7 +66,7 @@ export function suggestMerges(teams, arrived, config, walkins = []) {
     const u = lows[0];
     const options = [...new Set(u.merge.map(resolve).filter(id => id && id !== u.id && live.has(id)))];
     const others = [...live.values()].filter(v => v.id !== u.id);
-    let target = options.map(id => live.get(id)).find(v => v.size < config.teamMin)
+    let target = options.map(id => live.get(id)).find(v => !v.together && v.size < config.teamMin)
       || options.map(id => live.get(id)).find(v => v.size + u.size <= config.teamMax)
       || options.map(id => live.get(id))[0]
       || others.sort((a, b) => a.size - b.size)[0];

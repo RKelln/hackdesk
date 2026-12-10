@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__CSPHASH__'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
 <title>__TITLE__</title>
 <style>
   :root { --ink:#1b1b1b; --bg:#fafaf7; --card:#fff; --line:#c9c9c0; --low:#b3261e; --lowbg:#fdecea; --ok:#1d6b3a; --okbg:#e8f4ec; --mark:#fff3bf; }
@@ -92,7 +93,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const teamOf = id => teams.find(t => t.members.includes(id));
 const tLabel = id => { const v = mergedView(teams, S.merged).find(t => t.id === id); return v ? v.label : id; };
-const finalTeam = id => { while (S.merged[id]) id = S.merged[id]; return id; };
+const finalTeam = id => { for (let i = 0; i < 100 && S.merged[id]; i++) id = S.merged[id]; return id; };
 
 function render() {
   const total = roster.length + S.walkins.length;
@@ -162,15 +163,19 @@ $('addpaste').onclick = () => {
     if (!t.startsWith('DESK ')) throw new Error('not from the board');
     const o = JSON.parse(t.slice(5));
     if (o.k !== D.key) throw new Error('a different roster');
+    if (!Array.isArray(o.a) || !Array.isArray(o.w) || o.a.length > 2000 || o.w.length > 500) throw new Error('not a desk list');
+    const teamIds = new Set(teams.map(t => t.id));
+    const ws = o.w.map(w => ({ name: String(w && w.name || '').replace(/[\u0000-\u001f]/g, '').slice(0, 80).trim(), team: w && w.team, brief: typeof (w && w.brief) === 'string' ? w.brief.slice(0, 80) : '' }));
+    if (ws.some(w => !w.name || !teamIds.has(w.team))) throw new Error('a walk-in is not valid');
     let n = 0;
-    for (const id of o.a) if (byId[id] && !S.arrived[id]) { S.arrived[id] = true; n++; }
-    for (const w of o.w) if (!S.walkins.some(x => x.name === w.name && x.team === w.team)) { S.walkins.push({ ...w, id: 'w' + (S.walkins.length + 1) }); n++; }
+    for (const id of o.a) if (typeof id === 'string' && byId[id] && !S.arrived[id]) { S.arrived[id] = true; n++; }
+    for (const w of ws) if (!S.walkins.some(x => x.name === w.name && x.team === w.team)) { S.walkins.push({ ...w, id: 'w' + (S.walkins.length + 1) }); n++; }
     $('pres').textContent = n + ' new arrival' + (n === 1 ? '' : 's') + ' added.'; $('paste').value = ''; save(); render();
   } catch (e) { $('pres').textContent = 'That did not work (' + e.message + '). Copy it again from the other desk.'; }
 };
 $('save').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = 'checkin-backup.json'; a.click(); };
-$('load').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { S = Object.assign({ arrived: {}, walkins: [], merged: {} }, JSON.parse(t)); save(); render(); }); };
-$('reset').onclick = () => { if (confirm('Clear every tick on this device?')) { S = { arrived: {}, walkins: [], merged: {} }; save(); render(); $('merges').hidden = true; } };
+$('load').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const o = JSON.parse(t); const ok = o && typeof o.arrived === 'object' && Array.isArray(o.walkins) && typeof o.merged === 'object'; if (!ok) throw new Error('bad'); S = { arrived: o.arrived, walkins: o.walkins, merged: o.merged }; save(); render(); }).catch(() => alert('That file is not a backup from this board.')); };
+$('reset').onclick = () => { if (confirm('Clear every tick and walk-in name on this device?')) { S = { arrived: {}, walkins: [], merged: {} }; try { localStorage.removeItem(KEY); } catch (e) {} render(); $('merges').hidden = true; } };
 $('print').onclick = () => {
   const sorted = [...roster].sort((a, b) => a.name.localeCompare(b.name));
   $('print-area').innerHTML = '<h1>' + esc(D.title) + ': alphabetical</h1><table><tr><th></th><th>Name</th><th>Team</th></tr>' + sorted.map(p => `<tr><td>${S.arrived[p.id] ? '✔' : '☐'}</td><td>${esc(p.name)}</td><td>${esc(tLabel(finalTeam(teamOf(p.id).id)))}</td></tr>`).join('') + '</table><h1 style="break-before:page">By team</h1>' +

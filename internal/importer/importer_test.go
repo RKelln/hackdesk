@@ -168,3 +168,23 @@ func TestBadInputsSaySoPlainly(t *testing.T) {
 		}
 	}
 }
+
+func TestAccentedNamesDelimiterTiesAndUTF16(t *testing.T) {
+	r := run(t, "Name\nözlem yılmaz\nÉLISE\n", Config{Name: Cols{"Name"}}, nil)
+	if r.People[0].Name != "Özlem Yılmaz" || r.People[1].Name != "Élise" {
+		t.Fatalf("%+v", r.People)
+	}
+	// a tab file whose header text has as many commas as tabs
+	r = run(t, "Name\tWhat do you want, and why, really\tTheme\nAnn Fakelee\tx\tPrivacy\n", Config{Name: Cols{"Name"}, Brief: "Theme"}, []model.Brief{{ID: "priv", Label: "Privacy"}})
+	if r.People[0].Brief != "priv" {
+		t.Fatalf("%+v", r.People)
+	}
+	if _, err := Import(strings.NewReader("\xff\xfeN\x00"), Config{Name: Cols{"Name"}}, nil); err == nil || !strings.Contains(err.Error(), "UTF-16") {
+		t.Fatal(err)
+	}
+	// checkbox answers come as "A, B"
+	r = run(t, "Name,Theme\nAnn,\"Space, Privacy\"\n", Config{Name: Cols{"Name"}, Brief: "Theme"}, []model.Brief{{ID: "priv", Label: "Privacy"}})
+	if r.People[0].Brief != "priv" {
+		t.Fatalf("%+v", r.People)
+	}
+}

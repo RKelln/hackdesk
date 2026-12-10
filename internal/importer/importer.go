@@ -81,8 +81,8 @@ func tidy(s string) string {
 	if s == strings.ToUpper(s) || s == strings.ToLower(s) {
 		parts := strings.Split(s, " ")
 		for i, p := range parts {
-			if p != "" {
-				parts[i] = strings.ToUpper(p[:1]) + strings.ToLower(p[1:])
+			if r := []rune(p); len(r) > 0 {
+				parts[i] = strings.ToUpper(string(r[0])) + strings.ToLower(string(r[1:]))
 			}
 		}
 		s = strings.Join(parts, " ")
@@ -137,15 +137,27 @@ func readTable(raw []byte) (*table, error) {
 		}
 		return t, nil
 	}
-	first := string(raw)
-	if i := strings.IndexAny(first, "\r\n"); i >= 0 {
-		first = first[:i]
+	if len(raw) >= 2 && (raw[0] == 0xff && raw[1] == 0xfe || raw[0] == 0xfe && raw[1] == 0xff) {
+		return nil, fmt.Errorf("the file is UTF-16 (Excel's \"Unicode text\"). Save it again as CSV UTF-8")
 	}
-	comma := ','
-	best := 0
+	// The delimiter is the one under which the most rows have as many fields as the header, then the
+	// one that splits the header into the most fields. Quotes are read properly.
+	comma, bestRows, bestFields := ',', -1, 0
 	for _, d := range []rune{',', '\t', ';', '|'} {
-		if n := strings.Count(first, string(d)); n > best {
-			best, comma = n, d
+		hr := csv.NewReader(bytes.NewReader(raw))
+		hr.Comma, hr.LazyQuotes, hr.FieldsPerRecord = d, true, -1
+		recs, _ := hr.ReadAll()
+		if len(recs) == 0 || len(recs[0]) < 2 {
+			continue
+		}
+		rows := 0
+		for _, r := range recs[1:] {
+			if len(r) == len(recs[0]) {
+				rows++
+			}
+		}
+		if rows > bestRows || rows == bestRows && len(recs[0]) > bestFields {
+			comma, bestRows, bestFields = d, rows, len(recs[0])
 		}
 	}
 	cr := csv.NewReader(bytes.NewReader(raw))
@@ -334,8 +346,8 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 		if b := cell(row, cBrief); b != "" {
 			// a multi-select answer ("A; B") takes the first part that matches a brief
 			cands := []string{b}
-			if strings.ContainsAny(b, ";|\n") {
-				cands = strings.FieldsFunc(b, func(r rune) bool { return r == ';' || r == '|' || r == '\n' })
+			if _, whole := byLabel[norm(b)]; !whole && strings.ContainsAny(b, ";|\n,") {
+				cands = strings.FieldsFunc(b, func(r rune) bool { return r == ';' || r == '|' || r == '\n' || r == ',' })
 				multi++
 			}
 			for _, c := range cands {

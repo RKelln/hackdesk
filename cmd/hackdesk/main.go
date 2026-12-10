@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 
@@ -83,7 +84,36 @@ func readJSON(path string, v any) error {
 
 func writeJSON(path string, v any, perm os.FileMode) error {
 	b, _ := json.MarshalIndent(v, "", "  ")
-	return os.WriteFile(path, append(b, '\n'), perm)
+	return writeFile(path, append(b, '\n'), perm)
+}
+
+// writeFile writes through a temporary file and renames it, so a crash never leaves half a file, sets
+// the mode even when the file already existed (WriteFile only does so on creation), and keeps the
+// previous version as path.bak so a re-run cannot silently destroy hand changes. The .bak keeps the
+// same mode, so it is as private as the file.
+func writeFile(path string, data []byte, perm os.FileMode) error {
+	if old, err := os.ReadFile(path); err == nil {
+		if err := os.WriteFile(path+".bak", old, perm); err != nil {
+			return err
+		}
+		_ = os.Chmod(path+".bak", perm)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".hackdesk-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp.Name(), perm); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), path)
 }
 
 func cmdImport(args []string) error {
@@ -212,7 +242,7 @@ func cmdBoard(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(*out, []byte(html), 0o600); err != nil {
+	if err := writeFile(*out, []byte(html), 0o600); err != nil {
 		return err
 	}
 	fmt.Printf("Wrote %s (%d people, %d teams). It holds real names: keep it private.\n", *out, len(people), len(ts))
@@ -232,7 +262,7 @@ func saveBriefs(path string, briefs []model.Brief) error {
 	bb, _ := json.Marshal(briefs)
 	m["briefs"] = bb
 	out, _ := json.MarshalIndent(m, "", "  ")
-	return os.WriteFile(path, append(out, '\n'), 0o644)
+	return writeFile(path, append(out, '\n'), 0o600)
 }
 
 func loadAll(event, roster, teams string) (Event, []model.Person, []model.Team, error) {
@@ -330,20 +360,39 @@ func cmdMove(args []string) error {
 	to := fs.String("to", "", "the team id to move them to")
 	newTeam := fs.String("new", "", "make a new team with this label and move them there")
 	force := fs.Bool("force", false, "allow moving people out of, or into, a closed group")
-	if err := fs.Parse(args); err != nil {
-		return err
+	// flags may come before or after the ids
+	var ids []string
+	rest := args
+	for {
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		ids = append(ids, fs.Arg(0))
+		rest = fs.Args()[1:]
 	}
+	seen := map[string]bool{}
+	var uniq []string
+	for _, id := range ids {
+		if !seen[id] {
+			seen[id] = true
+			uniq = append(uniq, id)
+		}
+	}
+	ids = uniq
 	if (*to == "") == (*newTeam == "") {
 		return fmt.Errorf("give exactly one of --to TEAM or --new LABEL, then the person ids")
 	}
-	if fs.NArg() == 0 {
+	if len(ids) == 0 {
 		return fmt.Errorf("name the people to move (ids like p5 p7)")
 	}
 	ev, people, ts, err := loadAll(*event, *roster, *teams)
 	if err != nil {
 		return err
 	}
-	moved, err := engine.Move(ts, fs.Args(), *to, *newTeam, *force, ev.Config)
+	moved, err := engine.Move(ts, ids, *to, *newTeam, *force, ev.Config)
 	if err != nil {
 		return err
 	}
@@ -354,7 +403,7 @@ func cmdMove(args []string) error {
 	if err := writeJSON(*teams, moved, 0o600); err != nil {
 		return err
 	}
-	fmt.Printf("Moved %d people. %d teams, %d seats free for walk-ins.\n", fs.NArg(), len(moved), rep.OpenSeats)
+	fmt.Printf("Moved %d people. %d teams, %d seats free for walk-ins.\n", len(ids), len(moved), rep.OpenSeats)
 	for _, w := range rep.Warnings {
 		fmt.Println("warning", w)
 	}

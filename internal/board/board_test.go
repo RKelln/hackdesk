@@ -1,6 +1,8 @@
 package board
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"strings"
 	"testing"
 
@@ -42,5 +44,19 @@ func TestBuildRefusesBadPlans(t *testing.T) {
 		if _, err := Build(ps, teams, cfg); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)
 		}
+	}
+}
+
+func TestCSPHashMatchesTheScript(t *testing.T) {
+	html, err := Build([]model.Person{{ID: "p1", Name: "Ann Fakelee"}}, []model.Team{{ID: "t1", Label: "T", Members: []string{"p1"}}}, model.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(html, "<script>") + len("<script>")
+	j := i + strings.Index(html[i:], "</script>")
+	sum := sha256.Sum256([]byte(html[i:j]))
+	want := "sha256-" + base64.StdEncoding.EncodeToString(sum[:])
+	if !strings.Contains(html, "script-src '"+want+"'") || !strings.Contains(html, "connect-src 'none'") {
+		t.Fatal("the policy does not name this page's script")
 	}
 }

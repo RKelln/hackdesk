@@ -190,7 +190,7 @@ func TestMergeNeighboursPreferSameBriefThenNear(t *testing.T) {
 	_ = other
 	// the security team's nearest is privacy
 	for _, tm := range r.Teams {
-		if tm.Brief == "Security" && !contains(strings.Join(priv, ","), tm.Merge[0]) {
+		if tm.Brief == "Security" && !strings.Contains(strings.Join(priv, ","), tm.Merge[0]) {
 			t.Fatalf("security merge list %v", tm.Merge)
 		}
 	}
@@ -297,5 +297,38 @@ func TestReserveNeverForcesTeamsBelowTheMinimum(t *testing.T) {
 	c := model.Config{TeamMin: 4, TeamIdeal: 5, TeamMax: 6, WalkInReserve: &big}
 	if c.WithDefaults().Reserve() != 2 { // max - min
 		t.Fatalf("reserve %d", c.Reserve())
+	}
+}
+
+func TestNoEmptyTeamsWhenBigGroupsCannotBeSplit(t *testing.T) {
+	ps := people("priv", 12, 1)
+	for i := 1; i < 6; i++ {
+		ps[0].With = append(ps[0].With, ps[i].ID)
+		ps[i].With = []string{ps[0].ID}
+		ps[6].With = append(ps[6].With, ps[6+i].ID)
+		ps[6+i].With = []string{ps[6].ID}
+	}
+	r, err := Plan(ps, model.Config{TeamMin: 3, TeamIdeal: 4, TeamMax: 6, Briefs: cfg.Briefs})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tm := range r.Teams {
+		if len(tm.Members) == 0 {
+			t.Fatalf("empty team %s: %v", tm.ID, sizes(r))
+		}
+	}
+	checkOnce(t, ps, r)
+}
+
+func TestExactBriefMatchAndCombineWithNilMaps(t *testing.T) {
+	if contains("Smart cities", "Art") || !contains("Art / Smart cities", "Art") {
+		t.Fatal("brief match must be exact")
+	}
+	s := &State{}
+	o := NewState()
+	o.Arrived["p1"] = true
+	o.Merged["t2"] = "t1"
+	if n := s.Combine(o); n != 1 || s.Merged["t2"] != "t1" {
+		t.Fatalf("%d %+v", n, s)
 	}
 }

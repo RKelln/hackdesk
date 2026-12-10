@@ -5,6 +5,7 @@ package board
 import (
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -31,6 +32,7 @@ var exportWord = regexp.MustCompile(`(?m)^export `)
 
 // Build returns the HTML. It refuses a plan that loses or doubles a person.
 func Build(people []model.Person, teams []model.Team, cfg model.Config) (string, error) {
+	cfg = cfg.WithDefaults()
 	label := map[string]string{}
 	for _, b := range cfg.Briefs {
 		label[b.ID] = b.Label
@@ -83,14 +85,22 @@ func Build(people []model.Person, teams []model.Team, cfg model.Config) (string,
 		"roster": roster, "teams": teams,
 	})
 	safe := strings.ReplaceAll(string(data), "<", `<`)
-	title := strings.NewReplacer("<", "", ">", "", "&", "", `"`, "").Replace(cfg.Title)
-	mt := cfg.MergeTime
+	clean := strings.NewReplacer("<", "", ">", "", "&", "", `"`, "", "__", "")
+	title := clean.Replace(cfg.Title)
+	mt := clean.Replace(cfg.MergeTime)
 	if mt == "" {
 		mt = "the merge time"
 	}
-	out := strings.ReplaceAll(tmpl, "__TITLE__", title)
+	// The program text goes in first and the data last, so nothing in a name can be mistaken for a placeholder.
+	out := strings.Replace(tmpl, "__ENGINE__", exportWord.ReplaceAllString(engine, ""), 1)
+	out = strings.ReplaceAll(out, "__TITLE__", title)
 	out = strings.Replace(out, "__MERGETIME__", mt, 1)
-	out = strings.Replace(out, "__ENGINE__", exportWord.ReplaceAllString(engine, ""), 1)
+	// A content security policy that allows only this page's own script and no network at all, so
+	// "it makes no request" is enforced by the browser and not only promised.
+	start := strings.Index(out, "<script>\n") + len("<script>")
+	end := start + strings.Index(out[start:], "</script>")
+	h := sha256.Sum256([]byte(out[start:end]))
+	out = strings.Replace(out, "__CSPHASH__", "sha256-"+base64.StdEncoding.EncodeToString(h[:]), 1)
 	out = strings.Replace(out, "__DATA__", safe, 1)
 	return out, nil
 }

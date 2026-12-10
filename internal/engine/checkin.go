@@ -2,6 +2,7 @@ package engine
 
 import (
 	"sort"
+	"strings"
 
 	"github.com/RKelln/hackdesk/internal/model"
 )
@@ -31,6 +32,20 @@ func NewState() *State {
 // Combine adds another desk's arrivals. It reports how many were new.
 func (s *State) Combine(o *State) int {
 	n := 0
+	if s.Arrived == nil {
+		s.Arrived = map[string]bool{}
+	}
+	if s.ExistingHere == nil {
+		s.ExistingHere = map[string]int{}
+	}
+	if s.Merged == nil {
+		s.Merged = map[string]string{}
+	}
+	for from, into := range o.Merged { // recorded merges are only added too
+		if _, ok := s.Merged[from]; !ok {
+			s.Merged[from] = into
+		}
+	}
 	for id, v := range o.Arrived {
 		if v && !s.Arrived[id] {
 			s.Arrived[id] = true
@@ -133,9 +148,10 @@ func MergedView(teams []model.Team, merged map[string]string) []View {
 	return out
 }
 
+// contains reports whether sub is one of the parts of a " / "-joined brief, exactly.
 func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
+	for _, part := range strings.Split(s, " / ") {
+		if part == sub {
 			return true
 		}
 	}
@@ -165,6 +181,7 @@ func Present(v View, st *State) int {
 
 // Low reports whether a team is short. A closed group is never short.
 func Low(v View, st *State, cfg model.Config) bool {
+	cfg = cfg.WithDefaults()
 	return !v.Together && Present(v, st) < cfg.TeamMin
 }
 

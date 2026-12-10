@@ -203,8 +203,12 @@ func Plan(people []model.Person, cfg model.Config) (Result, error) {
 		res.Notes = append(res.Notes, fmt.Sprintf("A group of %d asked to stay as they are: %s stays whole, at any size.", len(u.ids), b.team.Label))
 	}
 	for _, t := range teams {
+		if len(t.team.Members) == 0 { // a pool of big groups can leave a team unused
+			continue
+		}
 		res.Teams = append(res.Teams, t.team)
 	}
+	renumber(res.Teams)
 	Neighbours(res.Teams, cfg)
 	return res, nil
 }
@@ -469,6 +473,18 @@ func Neighbours(teams []model.Team, cfg model.Config) {
 		t.Merge = t.Merge[:0]
 		for _, c := range cs {
 			t.Merge = append(t.Merge, c.id)
+		}
+	}
+}
+
+// renumber gives the planned teams ids t1, t2, ... and plain labels in order after empty ones were
+// dropped. Labels of closed groups are kept.
+func renumber(ts []model.Team) {
+	for i := range ts {
+		old := ts[i].ID
+		ts[i].ID = fmt.Sprintf("t%d", i+1)
+		if ts[i].Label == "Team "+strings.TrimPrefix(old, "t") {
+			ts[i].Label = fmt.Sprintf("Team %d", i+1)
 		}
 	}
 }

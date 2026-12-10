@@ -160,6 +160,7 @@ func Check(people []model.Person, teams []model.Team, cfg model.Config) Report {
 	for _, t := range teams {
 		n := len(t.Members)
 		switch {
+		case n == 0 && t.Existing:
 		case n == 0:
 			rep.Warnings = append(rep.Warnings, fmt.Sprintf("%s is empty", t.ID))
 		case !t.Together && n < cfg.TeamMin:
@@ -277,7 +278,7 @@ func Move(teams []model.Team, ids []string, to, newLabel string, force bool, cfg
 	out[dest].Members = append(out[dest].Members, ids...)
 	var res []model.Team
 	for _, t := range out {
-		if len(t.Members) > 0 {
+		if len(t.Members) > 0 || t.Existing {
 			res = append(res, t)
 		}
 	}
