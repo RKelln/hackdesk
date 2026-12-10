@@ -24,6 +24,9 @@ def desk(b):
     pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text and "Failed to load resource" not in m.text else None)
     pg.goto(url + "/staff")
     assert pg.is_visible("#lock") and "Fakelee" not in pg.content()
+    assert pg.get_attribute("#pass", "type") == "password"
+    pg.check("#showpass"); assert pg.get_attribute("#pass", "type") == "text"
+    pg.uncheck("#showpass"); assert pg.get_attribute("#pass", "type") == "password"
     pg.fill("#pass", "wrong-wrong-wrong"); pg.click("#unlock")
     pg.locator("#lockmsg", has_text="did not open").wait_for()
     pg.fill("#pass", pw); pg.click("#unlock")

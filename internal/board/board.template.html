@@ -45,11 +45,13 @@
   .told .big { font-size: 2.4em; }
   body.locked > *:not(#lock) { display: none; }
   #lock { max-width: 36em; margin: 3em auto; }
-  #lock input { font: inherit; padding: 8px; width: 100%; margin: 8px 0; }
+  #lock input[type=password], #lock input[type=text] { font: inherit; padding: 8px; width: 100%; margin: 8px 0; }
+  #lock label.show { display: block; margin: 0 0 12px; font-size: .9em; }
+  #lock label.show input { width: auto; margin: 0 6px 0 0; }
 </style>
 </head>
 <body>
-<div id="lock" class="panel" hidden><h1>__TITLE__</h1><p>This board holds names, so it is locked. Type the passphrase to open it.</p><label for="pass">Passphrase</label><input type="password" id="pass" autocomplete="off"><button id="unlock" class="primary">Open</button><div id="lockmsg" class="note" aria-live="polite"></div></div>
+<div id="lock" class="panel" hidden><h1>__TITLE__</h1><p>This board holds names, so it is locked. Type the passphrase to open it.</p><label for="pass">Passphrase</label><input type="password" id="pass" autocomplete="off" autocapitalize="none" spellcheck="false"><label class="show"><input type="checkbox" id="showpass"> Show passphrase</label><button id="unlock" class="primary">Open</button><div id="lockmsg" class="note" aria-live="polite"></div></div>
 <header class="noprint">
   <div><h1>__TITLE__</h1><div class="note">Works offline. Ticks are saved in this browser only. Names stay on this device.</div></div>
   <div class="count" id="count" aria-live="polite"></div>
@@ -94,6 +96,8 @@
 __ENGINE__
 const RAW = JSON.parse(document.getElementById('data').textContent);
 const SERVER = !!RAW.server;
+// "Show passphrase": typing on a phone without seeing it is how people get it wrong.
+document.getElementById('showpass').onchange = e => { document.getElementById('pass').type = e.target.checked ? 'text' : 'password'; };
 let afterSignIn = null;
 // Show the sign-in over the board and wait for it. The board, and the ticks not yet sent, stay as they are.
 function signIn() {
