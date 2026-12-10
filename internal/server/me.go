@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -36,6 +37,26 @@ func NewDirectory(people []model.Person, teams []model.Team) *Directory {
 		}
 	}
 	return d
+}
+
+// newLabel is "Team N" for a team staff made: N counts on from the highest planned team number.
+func (d *Directory) newLabel(made []string, id string) string {
+	top := 0
+	for _, t := range d.team {
+		var n int
+		if _, err := fmt.Sscanf(t.Label, "Team %d", &n); err == nil && n > top {
+			top = n
+		}
+	}
+	if top == 0 {
+		top = len(d.team)
+	}
+	for i, x := range made {
+		if x == id {
+			return fmt.Sprintf("Team %d", top+1+i)
+		}
+	}
+	return "Team"
 }
 
 // me answers "which team am I?". It needs no sign-in, so it gives away as little as it can: one answer
@@ -76,10 +97,16 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request) {
 		st = s.st.Snapshot() // the log being full must not stop anyone finding their team
 	}
 	tid := d.teamOf[id]
+	if to := st.Moved[id]; to != "" { // staff moved them
+		tid = to
+	}
 	for i := 0; i < 100 && st.Merged[tid] != ""; i++ { // a team that was merged away: the team they joined
 		tid = st.Merged[tid]
 	}
-	t := d.team[tid]
+	t, ok := d.team[tid]
+	if !ok { // a team staff made on the day: numbered after the planned ones, in the order it was made
+		t.Label = d.newLabel(st.NewTeams, tid)
+	}
 	writeJSON(w, map[string]string{"status": "found", "name": d.name[id], "team": t.Label, "brief": t.Brief})
 }
 

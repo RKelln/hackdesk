@@ -211,3 +211,49 @@ func TestSelfArriveIsMarkedAndUndoable(t *testing.T) {
 		t.Fatalf("replay lost the self flag: %+v", got)
 	}
 }
+
+func TestMovingPeopleAndWalkinsAndMakingATeam(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, 0)
+	st, rej, err := s.Apply([]Event{
+		{Type: "walkin", Name: "Wally Walkin", Team: "t2", Key: "key-aaaa-1"},
+		{Type: "move", ID: "p1", Team: "t3"},
+		{Type: "move", ID: "p1", Team: "t3"},                    // again: nothing changes
+		{Type: "move", ID: "p2", Team: "x_abc123"},              // a team staff make
+		{Type: "move", ID: "p3", Team: "x_abc123"},              // joins the same new team
+		{Type: "move", Key: "key-aaaa-1", Team: "x_abc123"},     // a walk-in moves too
+		{Type: "move", ID: "p1", Team: "nope"},                  // unknown team
+		{Type: "move", ID: "zz", Team: "t1"},                    // unknown person
+		{Type: "move", Team: "t1"},                              // neither
+		{Type: "move", ID: "p1", Key: "key-aaaa-1", Team: "t1"}, // both
+		{Type: "move", Key: "key-none-9", Team: "t1"},           // unknown walk-in
+		{Type: "move", ID: "p1", Team: "x_bad!"},                // bad new id
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rej != 6 || st.Moved["p1"] != "t3" || st.Moved["p2"] != "x_abc123" || st.Moved["p3"] != "x_abc123" || st.Walkins[0].Team != "x_abc123" || len(st.NewTeams) != 1 {
+		t.Fatalf("rejected %d: %+v", rej, st)
+	}
+	if st2, _, _ := s.Apply([]Event{{Type: "merge", ID: "x_abc123", Team: "t1"}}); st2.Merged["x_abc123"] != "t1" {
+		t.Fatalf("a made team can be merged: %+v", st2)
+	}
+	want := s.Snapshot()
+	s.Close()
+	got := open(t, dir, 0).Snapshot()
+	if got.Seq != want.Seq || got.Moved["p2"] != "x_abc123" || len(got.NewTeams) != 1 || got.Walkins[0].Team != "x_abc123" {
+		t.Fatalf("replay differs: %+v vs %+v", got, want)
+	}
+}
+
+func TestMadeTeamsAreCapped(t *testing.T) {
+	s := open(t, t.TempDir(), 0)
+	var evs []Event
+	for i := 0; i < MaxNewTeams+5; i++ {
+		evs = append(evs, Event{Type: "move", ID: "p1", Team: fmt.Sprintf("x_team%03d", i)})
+	}
+	st, _, _ := s.Apply(evs)
+	if len(st.NewTeams) != MaxNewTeams {
+		t.Fatalf("%d", len(st.NewTeams))
+	}
+}

@@ -325,3 +325,14 @@ func TestPagesAndSelfServiceSwitch(t *testing.T) {
 		t.Fatalf("self-service off: %d", r.StatusCode)
 	}
 }
+
+func TestSelfServiceFollowsAMove(t *testing.T) {
+	ts, st := meRig(t)
+	st.Apply([]Event{{Type: "move", ID: "p3", Team: "t1"}, {Type: "move", ID: "p1", Team: "x_newone1"}})
+	if _, body := ask(t, ts, "ann lee 2"); !strings.Contains(body, `"team":"Team 1"`) {
+		t.Errorf("moved to Team 1: %s", body)
+	}
+	if _, body := ask(t, ts, "Zoe OBrien Lee"); !strings.Contains(body, `"team":"Team 4"`) { // planned teams are 1 to 3
+		t.Errorf("a made team is numbered on from the planned ones: %s", body)
+	}
+}

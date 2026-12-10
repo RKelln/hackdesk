@@ -23,14 +23,15 @@ const (
 	maxLineBytes = 1 << 20
 )
 
-// Event is one change. Types: arrive, unarrive, selfarrive (the person did it themselves), walkin, merge, unmerge.
+// Event is one change. Types: arrive, unarrive, selfarrive (the person did it themselves), walkin, merge, unmerge,
+// move (one person, or one walk-in by key, to another team, which may be a new one).
 type Event struct {
 	Type  string `json:"type"`
-	ID    string `json:"id,omitempty"`    // person id (arrive, unarrive) or the team that was merged away (merge, unmerge)
-	Team  string `json:"team,omitempty"`  // walkin: their team; merge: the team it joins
+	ID    string `json:"id,omitempty"`    // person id (arrive, unarrive, move) or the team that was merged away (merge, unmerge)
+	Team  string `json:"team,omitempty"`  // walkin and move: their team; merge: the team it joins
 	Name  string `json:"name,omitempty"`  // walkin
 	Brief string `json:"brief,omitempty"` // walkin
-	Key   string `json:"key,omitempty"`   // walkin: chosen by the device, so a retry is not a second person
+	Key   string `json:"key,omitempty"`   // walkin: chosen by the device, so a retry is not a second person; move: the walk-in to move
 }
 
 type logLine struct {
@@ -54,6 +55,10 @@ type State struct {
 	Arrived map[string]bool   `json:"arrived"`
 	Walkins []Walkin          `json:"walkins"`
 	Merged  map[string]string `json:"merged"`
+	// Moved is where a listed person was moved to by staff (person id to team id). NewTeams are the teams staff
+	// made on the day, in order; they are numbered after the planned teams.
+	Moved    map[string]string `json:"moved"`
+	NewTeams []string          `json:"newteams"`
 	// Self marks people who checked themselves in on their phone, so staff can tell them from desk
 	// check-ins. It is information only: they count as here.
 	Self map[string]bool `json:"self"`
@@ -123,7 +128,7 @@ func Open(dir string, personIDs, teamIDs []string, expire time.Duration) (*Store
 }
 
 func (s *Store) reset() {
-	s.st = State{Arrived: map[string]bool{}, Walkins: []Walkin{}, Merged: map[string]string{}, Self: map[string]bool{}}
+	s.st = State{Arrived: map[string]bool{}, Walkins: []Walkin{}, Merged: map[string]string{}, Moved: map[string]string{}, NewTeams: []string{}, Self: map[string]bool{}}
 }
 
 // replay rebuilds the state. Lines that do not parse (a cut last line, junk) and events that no
@@ -167,7 +172,10 @@ func (s *Store) Snapshot() State {
 }
 
 func (s *Store) copy() State {
-	c := State{Seq: s.st.Seq, Arrived: map[string]bool{}, Walkins: append([]Walkin{}, s.st.Walkins...), Merged: map[string]string{}, Self: map[string]bool{}}
+	c := State{Seq: s.st.Seq, Arrived: map[string]bool{}, Walkins: append([]Walkin{}, s.st.Walkins...), Merged: map[string]string{}, Moved: map[string]string{}, NewTeams: append([]string{}, s.st.NewTeams...), Self: map[string]bool{}}
+	for k, v := range s.st.Moved {
+		c.Moved[k] = v
+	}
 	for k, v := range s.st.Self {
 		c.Self[k] = v
 	}
@@ -264,6 +272,35 @@ func validKey(k string) bool {
 	return true
 }
 
+// MaxNewTeams caps the teams staff can make on the day.
+const MaxNewTeams = 30
+
+// teamOK says whether id is a planned team or one staff made.
+func (s *Store) teamOK(id string) bool {
+	if s.teams[id] {
+		return true
+	}
+	for _, t := range s.st.NewTeams {
+		if t == id {
+			return true
+		}
+	}
+	return false
+}
+
+// validNewTeam is the shape of an id a device picks for a team it is making: x_ and a few letters or digits.
+func validNewTeam(id string) bool {
+	if len(id) < 8 || len(id) > 26 || id[:2] != "x_" {
+		return false
+	}
+	for _, r := range id[2:] {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
+}
+
 // apply changes s.st. It reports whether anything changed.
 func (s *Store) apply(e Event, live bool) (bool, error) {
 	switch e.Type {
@@ -292,7 +329,7 @@ func (s *Store) apply(e Event, live bool) (bool, error) {
 		s.st.Self[e.ID] = true
 	case "walkin":
 		name := cleanName(e.Name)
-		if name == "" || !s.teams[e.Team] || !validKey(e.Key) {
+		if name == "" || !s.teamOK(e.Team) || !validKey(e.Key) {
 			return false, fmt.Errorf("a walk-in needs a name, a team and a key")
 		}
 		for _, w := range s.st.Walkins {
@@ -305,8 +342,43 @@ func (s *Store) apply(e Event, live bool) (bool, error) {
 		}
 		brief := cleanName(e.Brief)
 		s.st.Walkins = append(s.st.Walkins, Walkin{ID: fmt.Sprintf("w%d", len(s.st.Walkins)+1), Key: e.Key, Name: name, Brief: brief, Team: e.Team})
+	case "move":
+		if !s.teamOK(e.Team) && !(validNewTeam(e.Team) && len(s.st.NewTeams) < MaxNewTeams) {
+			return false, fmt.Errorf("unknown team")
+		}
+		if (e.ID == "") == (e.Key == "") {
+			return false, fmt.Errorf("a move needs a person or a walk-in")
+		}
+		if e.ID != "" {
+			if !s.people[e.ID] {
+				return false, fmt.Errorf("unknown person")
+			}
+			if s.st.Moved[e.ID] == e.Team {
+				return false, nil
+			}
+		} else {
+			i := -1
+			for j, w := range s.st.Walkins {
+				if w.Key == e.Key {
+					i = j
+				}
+			}
+			if i < 0 {
+				return false, fmt.Errorf("unknown walk-in")
+			}
+			if s.st.Walkins[i].Team == e.Team {
+				return false, nil
+			}
+			s.st.Walkins[i].Team = e.Team
+		}
+		if !s.teamOK(e.Team) {
+			s.st.NewTeams = append(s.st.NewTeams, e.Team)
+		}
+		if e.ID != "" {
+			s.st.Moved[e.ID] = e.Team
+		}
 	case "merge":
-		if !s.teams[e.ID] || !s.teams[e.Team] || e.ID == e.Team {
+		if !s.teamOK(e.ID) || !s.teamOK(e.Team) || e.ID == e.Team {
 			return false, fmt.Errorf("a merge needs two different teams")
 		}
 		if s.st.Merged[e.ID] == e.Team {
@@ -320,7 +392,7 @@ func (s *Store) apply(e Event, live bool) (bool, error) {
 		}
 		s.st.Merged[e.ID] = e.Team
 	case "unmerge":
-		if !s.teams[e.ID] {
+		if !s.teamOK(e.ID) {
 			return false, fmt.Errorf("unknown team")
 		}
 		if _, ok := s.st.Merged[e.ID]; !ok {

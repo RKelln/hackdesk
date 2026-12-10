@@ -85,3 +85,16 @@ accident.
 The server holds the roster (names) in memory and reads it from `roster.json` at start. It does not
 write names to its log except walk-ins' names. Get the venue's written OK before holding a roster on a
 public server; the encrypted offline board (`hackdesk board --encrypt`) is the fallback.
+
+## Moving people on the day
+
+Every person row (and walk-in) has a **Move** button. It opens a sheet listing the teams, each with how many
+are here, plus **A new team**. The move is one more event on the shared log, so every desk shows it after its
+next sync and `/` (the participant page) tells that person their new team. Notes:
+
+- A made team is numbered on from the planned ones (Team 8 if the plan ran to 7). It has no printed table sign:
+  print a spare with `hackdesk signs --spare N`, or write it on a sheet.
+- Moving someone out of a group that came together warns you; it still works.
+- A team that is emptied by moves shows "empty, table is free".
+- In the offline (non-server) board a move is only on that device; the other desks are not told.
+- A person can be moved back by moving them to their old team. Whole-team merges are still separate.
