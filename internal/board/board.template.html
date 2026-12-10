@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__CSPHASH__'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__CSPHASH__'; style-src 'unsafe-inline'; img-src data:; connect-src __CONNECT__; form-action 'none'; base-uri 'none'">
 <title>__TITLE__</title>
 <style>
   :root { --ink:#1b1b1b; --bg:#fafaf7; --card:#fff; --line:#c9c9c0; --low:#b3261e; --lowbg:#fdecea; --ok:#1d6b3a; --okbg:#e8f4ec; --mark:#fff3bf; }
@@ -45,10 +45,11 @@
 </style>
 </head>
 <body>
-<div id="lock" class="panel" hidden><h1>__TITLE__</h1><p>This board is locked. It holds names, so the file is encrypted. Type the passphrase to open it. Nothing leaves this device.</p><label for="pass">Passphrase</label><input type="password" id="pass" autocomplete="off"><button id="unlock" class="primary">Open</button><div id="lockmsg" class="note" aria-live="polite"></div></div>
+<div id="lock" class="panel" hidden><h1>__TITLE__</h1><p>This board holds names, so it is locked. Type the passphrase to open it.</p><label for="pass">Passphrase</label><input type="password" id="pass" autocomplete="off"><button id="unlock" class="primary">Open</button><div id="lockmsg" class="note" aria-live="polite"></div></div>
 <header class="noprint">
   <div><h1>__TITLE__</h1><div class="note">Works offline. Ticks are saved in this browser only. Names stay on this device.</div></div>
   <div class="count" id="count" aria-live="polite"></div>
+  <div class="note" id="net" aria-live="polite"></div>
 </header>
 
 <div class="panel noprint">
@@ -63,10 +64,10 @@
   <button id="copy">Copy arrivals (no names)</button>
   <button id="share">Copy my desk's arrivals (for another desk)</button>
   <button id="save">Save a backup file</button>
-  <label class="note">Load backup <input type="file" id="load" accept="application/json"></label>
+  <label class="note" id="loadlabel">Load backup <input type="file" id="load" accept="application/json"></label>
   <button id="reset">Start over</button>
 </div>
-<div class="panel noprint"><strong>More than one desk?</strong> Press the copy button on the other desk, paste here, and add. Ticks only ever get added, so desks never clash.
+<div class="panel noprint" id="deskpanel"><strong>More than one desk?</strong> Press the copy button on the other desk, paste here, and add. Ticks only ever get added, so desks never clash.
   <div class="row"><input type="text" id="paste" placeholder="Paste the other desk's arrivals here" aria-label="Paste another desk's arrivals"><button id="addpaste">Add them</button></div><div id="pres" class="note" aria-live="polite"></div></div>
 <div id="merges" class="panel noprint" hidden></div>
 
@@ -87,15 +88,19 @@
 <script>
 __ENGINE__
 const RAW = JSON.parse(document.getElementById('data').textContent);
+const SERVER = !!RAW.server;
+const rand = () => 'k' + Array.from(crypto.getRandomValues(new Uint8Array(12)), b => b.toString(16).padStart(2, '0')).join('');
 function start(D) {
 const { roster, teams, config } = D;
 const byId = Object.fromEntries(roster.map(p => [p.id, p]));
 const KEY = 'checkin-board:' + D.key;
 let S = { arrived: {}, walkins: [], merged: {} };
-try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
+let SV = { arrived: {}, walkins: [], merged: {}, seq: -1 };
+let busy = false, again = false;
+if (!SERVER) try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+const save = () => { if (SERVER) { sync(); return; } try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
 const teamOf = id => teams.find(t => t.members.includes(id));
 const tLabel = id => { const v = mergedView(teams, S.merged).find(t => t.id === id); return v ? v.label : id; };
 const finalTeam = id => { for (let i = 0; i < 100 && S.merged[id]; i++) id = S.merged[id]; return id; };
@@ -149,7 +154,7 @@ $('wadd').onclick = () => {
   const tid = $('wt').value || placeWalkin($('wb').value, mergedView(teams, S.merged), S.arrived, config, S.walkins);
   if (!tid) { $('wres').textContent = 'Every team is full. Ask a team builder.'; return; }
   $('wres').innerHTML = `${esc(name)} → <strong>${esc(tLabel(finalTeam(tid)))}</strong> <button id="wok">Add them</button>`;
-  $('wok').onclick = () => { S.walkins.push({ id: 'w' + (S.walkins.length + 1), name, brief: $('wb').value, team: tid }); $('wn').value = ''; $('wres').textContent = 'Added.'; save(); render(); };
+  $('wok').onclick = () => { S.walkins.push({ id: 'w' + (S.walkins.length + 1), key: rand(), name, brief: $('wb').value, team: tid }); $('wn').value = ''; $('wres').textContent = 'Added.'; save(); render(); };
 };
 $('copy').onclick = async () => {
   const ids = Object.keys(S.arrived).filter(k => S.arrived[k]).sort();
@@ -189,6 +194,51 @@ $('print').onclick = () => {
 };
 refreshWt();
 render();
+
+// Several desks: this device keeps S, the server keeps the one shared answer. Each round sends what
+// this device changed and takes back the shared state. Ticks only ever add, so desks do not clash.
+const clone = o => JSON.parse(JSON.stringify(o));
+// What matters about a state, in one fixed order, so two states that mean the same compare equal.
+const canon = s => JSON.stringify([Object.keys(s.arrived).filter(k => s.arrived[k]).sort(), s.walkins.map(w => [w.key, w.name, w.team, w.brief || '']).sort(), Object.keys(s.merged).sort().map(k => [k, s.merged[k]])]);
+const same = (a, b) => canon(a) === canon(b);
+const net = ok => { $('net').textContent = ok ? 'Shared with the other desks' : 'No connection: your ticks are kept here and will send when it is back'; };
+function diff() {
+  const ev = [];
+  for (const id in S.arrived) if (S.arrived[id] && !SV.arrived[id]) ev.push({ type: 'arrive', id });
+  for (const id in SV.arrived) if (SV.arrived[id] && !S.arrived[id]) ev.push({ type: 'unarrive', id });
+  for (const w of S.walkins) if (!SV.walkins.some(x => x.key === w.key)) ev.push({ type: 'walkin', key: w.key, name: w.name, brief: w.brief || '', team: w.team });
+  for (const f in S.merged) if (SV.merged[f] !== S.merged[f]) ev.push({ type: 'merge', id: f, team: S.merged[f] });
+  for (const f in SV.merged) if (!S.merged[f]) ev.push({ type: 'unmerge', id: f });
+  return ev;
+}
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (r.status === 401) { location.reload(); throw new Error('signed out'); }
+  if (!r.ok) throw new Error('rejected');
+  return r.json();
+}
+async function sync() {
+  if (!SERVER) return;
+  if (busy) { again = true; return; }
+  busy = true;
+  try {
+    const sent = JSON.stringify(S), ev = diff();
+    const st = ev.length ? await api('/api/events', { events: ev.slice(0, 100) }) : await api('/api/state');
+    SV = clone(st);
+    if (JSON.stringify(S) === sent) {
+      const next = { arrived: clone(st.arrived), walkins: clone(st.walkins), merged: clone(st.merged) };
+      if (!same(next, S)) { S = next; render(); }
+    } else again = true; // changed while the request was out: send that too
+    if (ev.length > 100) again = true;
+    net(true);
+  } catch (e) { net(false); }
+  busy = false;
+  if (again) { again = false; sync(); }
+}
+if (SERVER) {
+  for (const id of ['deskpanel', 'save', 'loadlabel', 'reset']) $(id).hidden = true;
+  sync(); setInterval(sync, 3000);
+}
 }
 
 const b64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -198,7 +248,26 @@ async function decrypt(pass) {
   const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(RAW.iv) }, key, b64(RAW.ct));
   return JSON.parse(new TextDecoder().decode(plain));
 }
-if (!RAW.enc) start(RAW);
+if (RAW.server) {
+  const L = document.getElementById('lock');
+  document.body.classList.add('locked'); L.hidden = false;
+  document.getElementById('lockmsg').textContent = '';
+  const go = async () => {
+    const msg = document.getElementById('lockmsg');
+    msg.textContent = 'Signing in...';
+    try {
+      const r = await fetch('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ passphrase: document.getElementById('pass').value }) });
+      if (!r.ok) { msg.textContent = r.status === 401 ? 'That passphrase did not open it. Check it and try again.' : 'Could not sign in. Wait a moment and try again.'; return; }
+      document.getElementById('pass').value = '';
+      const b = await fetch('/api/board');
+      if (!b.ok) throw new Error('board');
+      const D = await b.json();
+      L.hidden = true; document.body.classList.remove('locked'); start(D);
+    } catch (e) { msg.textContent = 'Could not reach the server. Check the connection and try again.'; }
+  };
+  document.getElementById('unlock').onclick = go;
+  document.getElementById('pass').onkeydown = e => { if (e.key === 'Enter') go(); };
+} else if (!RAW.enc) start(RAW);
 else {
   const L = document.getElementById('lock');
   document.body.classList.add('locked'); L.hidden = false;

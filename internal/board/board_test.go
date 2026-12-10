@@ -30,10 +30,25 @@ func TestBuildEmbedsDataAndStaysSafe(t *testing.T) {
 	if strings.Contains(html, "\nexport ") {
 		t.Fatal("export left in the page script")
 	}
-	for _, bad := range []string{"http://", "https://", "fetch(", "XMLHttpRequest", "WebSocket"} {
+	// The page's code is shared with the served version (which does fetch), so what keeps the offline
+	// file off the network is the browser-enforced policy, not the absence of code.
+	for _, bad := range []string{"http://", "https://", "XMLHttpRequest", "WebSocket"} {
 		if strings.Contains(html, bad) {
 			t.Fatalf("the board must make no network request: found %q", bad)
 		}
+	}
+	if !strings.Contains(html, "connect-src 'none'") || strings.Contains(html, "__CONNECT__") {
+		t.Fatal("the offline board must forbid every connection")
+	}
+}
+
+func TestServedPageHasNoRosterAndOnlyTalksToItself(t *testing.T) {
+	html := BuildServer(cfg)
+	if strings.Contains(html, "Fakelee") || strings.Contains(html, `"roster"`) || !strings.Contains(html, `{"server":1}`) {
+		t.Fatal("the sign-in page must carry no roster")
+	}
+	if !strings.Contains(html, "connect-src 'self'") || strings.Contains(html, "unsafe-eval") {
+		t.Fatal("the served page may talk to its own origin only")
 	}
 }
 

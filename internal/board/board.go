@@ -44,6 +44,29 @@ func Build(people []model.Person, teams []model.Team, cfg model.Config) (string,
 // The page decrypts it in memory. An empty passphrase leaves the data readable.
 func BuildEncrypted(people []model.Person, teams []model.Team, cfg model.Config, pass string) (string, error) {
 	cfg = cfg.WithDefaults()
+	data, err := Payload(people, teams, cfg)
+	if err != nil {
+		return "", err
+	}
+	if pass != "" {
+		if data, err = seal(data, pass); err != nil {
+			return "", err
+		}
+	}
+	return render(data, cfg, "'none'"), nil
+}
+
+// BuildServer returns the page a server hands out: no roster in it, only a sign-in. After signing in
+// the page fetches the roster from the same server, so its policy allows requests to its own origin
+// and nowhere else.
+func BuildServer(cfg model.Config) string {
+	return render([]byte(`{"server":1}`), cfg.WithDefaults(), "'self'")
+}
+
+// Payload is the data the page runs on: roster, teams and settings. It refuses a plan that loses or
+// doubles a person.
+func Payload(people []model.Person, teams []model.Team, cfg model.Config) ([]byte, error) {
+	cfg = cfg.WithDefaults()
 	label := map[string]string{}
 	for _, b := range cfg.Briefs {
 		label[b.ID] = b.Label
@@ -61,26 +84,26 @@ func BuildEncrypted(people []model.Person, teams []model.Team, cfg model.Config,
 	}
 	for _, t := range teams {
 		if t.Existing {
-			return "", fmt.Errorf("team %s is an existing team; the offline board does not support those yet", t.ID)
+			return nil, fmt.Errorf("team %s is an existing team; the offline board does not support those yet", t.ID)
 		}
 		for _, id := range t.Members {
 			if !ids[id] {
-				return "", fmt.Errorf("team %s names %s, who is not on the roster", t.ID, id)
+				return nil, fmt.Errorf("team %s names %s, who is not on the roster", t.ID, id)
 			}
 			if o, ok := seen[id]; ok {
-				return "", fmt.Errorf("%s is on two teams: %s and %s", id, o, t.ID)
+				return nil, fmt.Errorf("%s is on two teams: %s and %s", id, o, t.ID)
 			}
 			seen[id] = t.ID
 		}
 		for _, m := range t.Merge {
 			if !tids[m] {
-				return "", fmt.Errorf("team %s merges into %s, which does not exist", t.ID, m)
+				return nil, fmt.Errorf("team %s merges into %s, which does not exist", t.ID, m)
 			}
 		}
 	}
 	for _, p := range people {
 		if _, ok := seen[p.ID]; !ok {
-			return "", fmt.Errorf("%s is on no team", p.ID)
+			return nil, fmt.Errorf("%s is on no team", p.ID)
 		}
 	}
 	sum := sha256.New()
@@ -95,12 +118,11 @@ func BuildEncrypted(people []model.Person, teams []model.Team, cfg model.Config,
 		"config": map[string]int{"teamMin": cfg.TeamMin, "teamMax": cfg.TeamMax},
 		"roster": roster, "teams": teams,
 	})
-	if pass != "" {
-		var err error
-		if data, err = seal(data, pass); err != nil {
-			return "", err
-		}
-	}
+	return data, nil
+}
+
+// render fills the page template. connect is the CSP connect-src value.
+func render(data []byte, cfg model.Config, connect string) string {
 	safe := string(data) // json.Marshal already escapes < > & as \u00xx, so nothing can close the script tag
 	clean := strings.NewReplacer("<", "", ">", "", "&", "", `"`, "", "__", "")
 	title := clean.Replace(cfg.Title)
@@ -111,6 +133,7 @@ func BuildEncrypted(people []model.Person, teams []model.Team, cfg model.Config,
 	// The program text goes in first and the data last, so nothing in a name can be mistaken for a placeholder.
 	out := strings.Replace(tmpl, "__ENGINE__", exportWord.ReplaceAllString(engine, ""), 1)
 	out = strings.ReplaceAll(out, "__TITLE__", title)
+	out = strings.Replace(out, "__CONNECT__", connect, 1)
 	out = strings.Replace(out, "__MERGETIME__", mt, 1)
 	// A content security policy that allows only this page's own script and no network at all, so
 	// "it makes no request" is enforced by the browser and not only promised.
@@ -119,7 +142,7 @@ func BuildEncrypted(people []model.Person, teams []model.Team, cfg model.Config,
 	h := sha256.Sum256([]byte(out[start:end]))
 	out = strings.Replace(out, "__CSPHASH__", "sha256-"+base64.StdEncoding.EncodeToString(h[:]), 1)
 	out = strings.Replace(out, "__DATA__", safe, 1)
-	return out, nil
+	return out
 }
 
 // PBKDF2Iterations is the work factor for the passphrase (OWASP 2023 figure for SHA-256).

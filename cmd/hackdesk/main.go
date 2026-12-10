@@ -6,10 +6,15 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/RKelln/hackdesk/internal/server"
+	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/RKelln/hackdesk/internal/board"
 	"github.com/RKelln/hackdesk/internal/engine"
@@ -33,6 +38,8 @@ const usage = `hackdesk: run a community hackathon.
   hackdesk check                        check teams.json: nobody lost or doubled, sizes, walk-in seats
   hackdesk move --to t2 p5 p7           move people between teams (or --new "Label"); --force for closed groups
   hackdesk board [--encrypt]            build the offline check-in board (board.html); --encrypt locks the names
+  hackdesk serve                        run the check-in site for several desks (see docs/SERVE.md)
+  hackdesk wipe --data ./data           delete the check-in data of an event
   hackdesk version
 
 Files (in the current folder; change with flags): event.json, roster.json, teams.json.
@@ -53,6 +60,10 @@ func main() {
 		err = cmdPlan(os.Args[2:])
 	case "board":
 		err = cmdBoard(os.Args[2:])
+	case "serve":
+		err = cmdServe(os.Args[2:])
+	case "wipe":
+		err = cmdWipe(os.Args[2:])
 	case "facts":
 		err = cmdFacts(os.Args[2:])
 	case "check":
@@ -455,5 +466,116 @@ func cmdMove(args []string) error {
 	for _, w := range rep.Warnings {
 		fmt.Println("warning", w)
 	}
+	return nil
+}
+
+func cmdServe(args []string) error {
+	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
+	event := fs.String("event", "event.json", "event settings")
+	roster := fs.String("roster", "roster.json", "the roster")
+	teams := fs.String("teams", "teams.json", "the teams")
+	data := fs.String("data", "data", "where the check-in log is kept (made private)")
+	listen := fs.String("listen", "127.0.0.1:8080", "address to listen on; put a TLS proxy in front (see docs/SERVE.md)")
+	hosts := fs.String("host", "", "comma-separated host names this site answers to (default: localhost only)")
+	passFile := fs.String("passphrase-file", "", "file holding the staff passphrase (or set HACKDESK_STAFF_PASSPHRASE); one is made and shown once if neither is given")
+	expire := fs.Duration("expire", 0, "wipe the data this long after the event log began, e.g. 72h (0: never)")
+	dev := fs.Bool("dev", false, "local testing over plain http: no Secure cookie")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	var ev Event
+	var people []model.Person
+	var ts []model.Team
+	for p, v := range map[string]any{*event: &ev, *roster: &people, *teams: &ts} {
+		if err := readJSON(p, v); err != nil {
+			return err
+		}
+	}
+	if rep := engine.Check(people, ts, ev.Config); len(rep.Errors) > 0 {
+		return fmt.Errorf("the teams cannot be used: %s", strings.Join(rep.Errors, "; "))
+	}
+	payload, err := board.Payload(people, ts, ev.Config)
+	if err != nil {
+		return err
+	}
+	pass := os.Getenv("HACKDESK_STAFF_PASSPHRASE")
+	generated := false
+	if *passFile != "" {
+		b, err := os.ReadFile(*passFile)
+		if err != nil {
+			return err
+		}
+		pass = strings.TrimSpace(string(b))
+	}
+	if pass == "" {
+		if pass, err = newPassphrase(); err != nil {
+			return err
+		}
+		generated = true
+	} else if len(pass) < 12 {
+		return fmt.Errorf("the staff passphrase must be at least 12 characters")
+	}
+	var pids, tids []string
+	for _, p := range people {
+		pids = append(pids, p.ID)
+	}
+	for _, t := range ts {
+		tids = append(tids, t.ID)
+	}
+	st, err := server.Open(*data, pids, tids, *expire)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	var hs []string
+	for _, h := range strings.Split(*hosts, ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			hs = append(hs, h)
+		}
+	}
+	srv := server.New(st, server.Options{Page: board.BuildServer(ev.Config), Payload: payload, Passphrase: pass, Hosts: hs, Dev: *dev})
+	hsrv := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
+	fmt.Printf("hackdesk serving %d people, %d teams on %s (hosts: %s).\n", len(people), len(ts), *listen, strings.Join(append([]string{}, orDefault(hs)...), ", "))
+	if generated {
+		fmt.Printf("\nStaff passphrase (shown once; give it to the desks by a different route):\n\n    %s\n\n", pass)
+	}
+	if !*dev {
+		fmt.Println("Cookies are Secure: reach this over https (a TLS proxy such as Caddy), or use --dev for plain http on this machine.")
+	}
+	if *expire > 0 {
+		go func() {
+			time.Sleep(time.Until(st.Started().Add(*expire)))
+			fmt.Println("Expiry reached: wiping the check-in data and stopping.")
+			st.Close()
+			_ = server.Wipe(*data)
+			os.Exit(0)
+		}()
+	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	go func() { <-stop; _ = hsrv.Close() }()
+	if err := hsrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return err
+	}
+	return nil
+}
+
+func orDefault(hs []string) []string {
+	if len(hs) == 0 {
+		return []string{"localhost", "127.0.0.1", "[::1]"}
+	}
+	return hs
+}
+
+func cmdWipe(args []string) error {
+	fs := flag.NewFlagSet("wipe", flag.ContinueOnError)
+	data := fs.String("data", "data", "the check-in data folder")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if err := server.Wipe(*data); err != nil {
+		return err
+	}
+	fmt.Println("Deleted the check-in log in", *data, "(roster.json, teams.json and board files are yours to delete).")
 	return nil
 }
