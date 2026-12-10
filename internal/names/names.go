@@ -77,8 +77,9 @@ func NewIndex(ids, listed []string) *Index {
 //  1. the same letters (a person listed as "Ann Lee (2)" also answers to "Ann Lee", so a shared name
 //     gives more than one id),
 //  2. the same words in any order,
-//  3. one name's words all inside the other's, when it has at least two words ("Tim Nie" for
-//     "Tim Bowen Nie").
+//  3. one name's words all inside the other's, with at least two different words each and at most one
+//     word between them ("Tim Nie" for "Tim Bowen Nie"). Nothing looser is accepted, so a name cannot
+//     be found by typing only a first name, by repeating a word, or by listing guesses.
 //
 // Zero ids means nobody fits; more than one means it is not clear who is meant.
 func (ix *Index) Find(typed string) []string {
@@ -101,9 +102,32 @@ func (ix *Index) Find(typed string) []string {
 	if r := pick(func(e entry) bool { return e.sfull == sk || e.sbase == sk }); len(r) > 0 {
 		return r
 	}
+	// Looser: one name's words are all inside the other's. It needs two different words on each side
+	// and the two names may differ by one word only (a middle name). So a first name typed twice,
+	// or a string stuffed with guessed names, matches nobody.
+	td := distinct(tw)
+	if len(td) < 2 {
+		return nil
+	}
 	return pick(func(e entry) bool {
-		return (len(e.bwords) >= 2 && within(e.bwords, tw)) || (len(tw) >= 2 && within(tw, e.bwords))
+		bd := distinct(e.bwords)
+		if len(bd) < 2 || len(bd)-len(td) > 1 || len(td)-len(bd) > 1 {
+			return false
+		}
+		return within(bd, td) || within(td, bd)
 	})
+}
+
+func distinct(ws []string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, w := range ws {
+		if !seen[w] {
+			seen[w] = true
+			out = append(out, w)
+		}
+	}
+	return out
 }
 
 func within(a, b []string) bool {

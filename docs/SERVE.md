@@ -25,7 +25,8 @@ Put a TLS proxy in front (Caddy is in `deploy/`). The cookie is `Secure`, so pla
 
 Typing is forgiving: capitals, accents, spaces, hyphens, apostrophes, dots and word order do not matter
 ("Zoë O'Brien-Lee", "zoe obrien lee" and "Lee, Zoe" are the same). A middle name left out or added is
-accepted when two or more words agree. If more than one person fits (two people called Ann Lee), or
+accepted: two or more different words must agree and the names may differ by one word. A first name typed
+alone, a word repeated, or a string of guessed names finds nobody. If more than one person fits (two people called Ann Lee), or
 nobody does, the page gives the same answer: "we cannot tell who that is; ask a volunteer". It never
 guesses between people, and a walk-in who is not on the list is sent to the desk. A person listed as
 "Ann Lee (2)" is found by typing that.
@@ -38,6 +39,14 @@ whole server, a wait before every answer, one answer for "nobody" and "more than
 limit on what is typed, and no search-as-you-type. Anyone on the venue wifi who knows a registered name
 can see that person's team number. That is accepted (names only, no emails, and the team number is
 printed on a table sign).
+
+Two more things to know. Because everyone on the venue wifi reaches the server from one address, the
+limit is global: one device sending lookups in a loop can make the page answer "busy" for everybody
+until it stops. Staff sign-in is not affected, and the desk can still tick people in by hand. And
+anyone who knows a name can mark that person as here from their phone: staff should treat "checked in
+on their phone" as unverified until they see the person, and untick anyone who is not in the room.
+`ALLOWED_IPS` is now required in `deploy/.env`, so the site is never open to the whole internet by
+accident.
 
 ## How it works
 

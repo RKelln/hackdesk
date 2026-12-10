@@ -87,3 +87,26 @@ func TestAWiderGuessNeverOverridesAnExactName(t *testing.T) {
 		t.Fatalf("%v", got)
 	}
 }
+
+func TestLooseMatchingCannotBeUsedToProbe(t *testing.T) {
+	ix := NewIndex([]string{"p1", "p2", "p3"}, []string{"Ann Fakename", "Bo Fakename", "Cy Marie Fakely"})
+	for _, typed := range []string{
+		"Ann Ann",                       // one word repeated
+		"Di Di Di", "Fakename Fakename", // same
+		"Ann Fakename Smith Jones",               // two extra words
+		"Ann Bo Cy Di Eli Fakename Fakely Marie", // a list of guesses
+		"Ann Smith Jones Lee Park Fakename Bo",
+		"Marie Fakely Cy Ann", // one extra word is the most allowed, and these are two
+		"Fakename", "Ann",     // one word
+	} {
+		if got := ix.Find(typed); got != nil {
+			t.Errorf("Find(%q) = %v, want nobody", typed, got)
+		}
+	}
+	// what is still allowed: one middle name, either way
+	for typed, want := range map[string]string{"Ann Marie Fakename": "p1", "Cy Fakely": "p3", "Fakely, Cy": "p3", "Marie Fakely Cy Ann": "p3"} {
+		if got := ix.Find(typed); len(got) != 1 || got[0] != want {
+			t.Errorf("Find(%q) = %v, want [%s]", typed, got, want)
+		}
+	}
+}
