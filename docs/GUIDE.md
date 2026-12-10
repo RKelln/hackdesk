@@ -1,0 +1,22 @@
+# Running a community AI hackathon with hackdesk
+
+The order of work, with what each step is for.
+
+1. **Collect registrations** in any form. Ask for a name, a theme choice, an optional role, and (free
+   text) who they want to be with. Ask nothing else you do not need: no email in the export you give hackdesk.
+2. **Describe your event** in `event.json`: team sizes (defaults 3 / 5 / 6), how many seats to keep open
+   for walk-ins, the themes ("briefs") and which ones are near each other.
+3. **Import** (`hackdesk import`): read the export. Check the notes it prints: unmatched teammates,
+   duplicate registrations, unknown themes.
+4. **Plan** (`hackdesk plan`). Groups who asked to stay together are never split. Read the notes.
+5. **Review.** `hackdesk facts` prints the roster without names; an assistant can propose
+   `overrides.json` or `move` commands from that, and `hackdesk check` confirms nobody was lost or
+   doubled. You decide.
+6. **Tell people their team** however you already do (your site, email).
+7. **Check-in day.** Run `hackdesk serve` (several desks) or hand out the encrypted board (one desk).
+   At the merge time press "Who should merge?": short teams are suggested to join a neighbour whole.
+   Walk-ins get the team with room and the right theme.
+8. **After.** `hackdesk wipe`, delete the roster and exports.
+
+What you give up by using it: it plans by rules you can read (`docs/DESIGN.md`), not by judgement of
+people. Look at the plan before you send it.

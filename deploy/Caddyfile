@@ -1,0 +1,10 @@
+{$SITE_ADDRESS} {
+	# Only these addresses may reach the site at all (the staff passphrase is still needed). The default
+	# allows everyone. Set ALLOWED_IPS in .env to, for example, the venue's public address.
+	@outside not remote_ip {$ALLOWED_IPS}
+	respond @outside "Not available from here." 403
+
+	encode zstd gzip
+	header -Server
+	reverse_proxy hackdesk:8080
+}

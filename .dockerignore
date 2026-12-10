@@ -1,0 +1,8 @@
+.git
+hackdesk
+dist
+data
+events
+private
+*.html
+!internal/board/*.html

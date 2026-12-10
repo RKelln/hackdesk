@@ -528,6 +528,9 @@ func cmdServe(args []string) error {
 	}
 	defer st.Close()
 	var hs []string
+	if *hosts == "" {
+		*hosts = os.Getenv("HACKDESK_HOSTS") // so a container can be set up by environment alone
+	}
 	for _, h := range strings.Split(*hosts, ",") {
 		if h = strings.TrimSpace(h); h != "" {
 			hs = append(hs, h)

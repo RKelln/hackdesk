@@ -17,6 +17,7 @@ hackdesk facts                        # the roster without names, for an assista
 hackdesk check                        # nobody lost or doubled; sizes; seats free for walk-ins
 hackdesk move --to t2 p5 p7           # a small change to a finished plan
 hackdesk board [--encrypt]            # teams -> board.html: an offline check-in board; --encrypt locks the names
+hackdesk serve                        # the same board for several desks, in sync (docs/SERVE.md, deploy/)
 ```
 
 Team sizes are settings: `teamMin` (default 3), `teamIdeal` (5), `teamMax` (6), and `walkInReserve`

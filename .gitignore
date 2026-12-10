@@ -7,3 +7,5 @@ bin/
 # Real events hold real names. Keep event folders out of this repo.
 /events/
 /private/
+deploy/.env
+deploy/config/
