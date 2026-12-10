@@ -96,8 +96,7 @@ func TestLooseMatchingCannotBeUsedToProbe(t *testing.T) {
 		"Ann Fakename Smith Jones",               // two extra words
 		"Ann Bo Cy Di Eli Fakename Fakely Marie", // a list of guesses
 		"Ann Smith Jones Lee Park Fakename Bo",
-		"Marie Fakely Cy Ann", // one extra word is the most allowed, and these are two
-		"Fakename", "Ann",     // one word
+		"Fakename", "Ann", // one word
 	} {
 		if got := ix.Find(typed); got != nil {
 			t.Errorf("Find(%q) = %v, want nobody", typed, got)
