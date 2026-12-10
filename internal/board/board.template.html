@@ -18,7 +18,7 @@
   input, select { font: inherit; padding: 10px 12px; border: 2px solid var(--ink); border-radius: 8px; min-height: 48px; }
   input[type=text] { width: min(28em, 100%); }
   .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin: 8px 0; }
-  .teams { display:grid; grid-template-columns: repeat(auto-fill, minmax(21em, 1fr)); gap: 12px; margin-top: 12px; }
+  .teams { display:grid; grid-template-columns: repeat(auto-fill, minmax(min(21em, 100%), 1fr)); gap: 12px; margin-top: 12px; }
   .team { background: var(--card); border: 3px solid var(--line); border-radius: 12px; padding: 10px 14px; }
   .team.low { border-color: var(--low); background: var(--lowbg); }
   .team.ok { border-color: var(--ok); }
@@ -39,6 +39,28 @@
     body { font-size: 12pt; padding: 0; background:#fff; } .noprint { display:none !important; } .printonly { display:block; }
     .team { break-inside: avoid; border: 1px solid #000; } table { border-collapse: collapse; width:100%; } td, th { border-bottom:1px solid #999; padding:3px 6px; text-align:left; }
   }
+  .walkin { display:grid; grid-template-columns: repeat(auto-fit, minmax(13em, 1fr)); gap: 10px 12px; align-items:end; margin-top: 6px; }
+  .walkin .f label { display:block; font-size: 16px; color:#444; margin-bottom: 2px; }
+  .walkin input, .walkin select { width:100%; }
+  select { max-width: 100%; background:#fff; }
+  .row.actions button { flex: 0 1 auto; }
+  .tag { flex: none; } .team h2 > span:first-child { min-width: 0; overflow-wrap:anywhere; }
+  .team h2 { flex-wrap: wrap; align-items: baseline; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid #2457d6; outline-offset: 2px; }
+  button:disabled { opacity:.5; cursor:default; }
+  @media (max-width: 600px) {
+    body { font-size: 18px; padding: 10px; }
+    h1 { font-size: 22px; }
+    .count { font-size: 20px; }
+    .teams { grid-template-columns: 1fr; }
+    .row.actions { display:grid; grid-template-columns: 1fr 1fr; }
+    .row.actions button, .row.actions #loadlabel { width:100%; min-width:0; }
+    .row.actions #suggest, .row.actions #share, .row.actions #loadlabel { grid-column: 1 / -1; }
+    .panel { padding: 10px; }
+    .row input[type=text] { width:100%; }
+    .tag { font-size: 14px; }
+  }
+  @media (min-width: 1500px) { body { padding: 24px 40px; } }
   .big { font-weight: 700; font-size: 1.5em; }
   .told { font-size: 1.4em; padding: 10px 14px; margin: 8px 0; background: var(--okbg); border: 2px solid var(--ok); border-radius: 8px; }
   .told:empty { display: none; }
@@ -65,7 +87,7 @@
   <div id="hits" aria-live="polite"></div>
 </div>
 
-<div class="row noprint">
+<div class="row actions noprint">
   <button id="suggest" class="primary">Who should merge? (at __MERGETIME__)</button>
   <button id="print">Print lists</button>
   <button id="copy">Copy arrivals (no names)</button>
@@ -80,10 +102,10 @@
 
 <div class="panel noprint">
   <strong>Walk-in</strong> (not on the list)
-  <div class="row"><label for="wn">Name</label><input type="text" id="wn" autocomplete="off">
-    <label for="wb">Interest</label><select id="wb"></select>
-    <label for="wt">Joining a team?</label><select id="wt"></select>
-    <button id="wadd">Find a team</button></div>
+  <div class="walkin"><div class="f"><label for="wn">Name</label><input type="text" id="wn" autocomplete="off"></div>
+    <div class="f"><label for="wb">Interest</label><select id="wb"></select></div>
+    <div class="f"><label for="wt">Joining a team?</label><select id="wt"></select></div>
+    <button id="wadd" class="primary">Find a team</button></div>
   <div id="wres" aria-live="polite"></div>
 </div>
 
