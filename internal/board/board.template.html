@@ -97,7 +97,9 @@ const finalTeam = id => { while (S.merged[id]) id = S.merged[id]; return id; };
 function render() {
   const total = roster.length + S.walkins.length;
   const here = Object.keys(S.arrived).filter(k => S.arrived[k]).length + S.walkins.length;
-  $('count').textContent = here + ' here of ' + total + ' expected';
+  const views = mergedView(teams, S.merged);
+  const seats = views.reduce((n, v) => n + Math.max(0, config.teamMax - present(v, S.arrived, S.walkins)), 0);
+  $('count').textContent = here + ' here of ' + total + ' expected · ' + seats + ' seats free for walk-ins' + (seats < 3 ? ' (running low)' : '');
   const groups = {};
   for (const t of teams) (groups[finalTeam(t.id)] = groups[finalTeam(t.id)] || []).push(t);
   $('teams').innerHTML = Object.entries(groups).map(([head, parts]) => {

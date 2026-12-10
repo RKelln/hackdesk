@@ -19,16 +19,58 @@ type Brief struct {
 	ID    string   `json:"id"`
 	Label string   `json:"label"`
 	Near  []string `json:"near,omitempty"` // other brief ids, closest first: where a thin brief folds
+	// Aliases are other spellings of the label that appear in the form export.
+	Aliases []string `json:"aliases,omitempty"`
 }
 
-// Config is one event's settings.
+// Default team sizes, used when event.json leaves them out.
+const (
+	DefaultTeamMin   = 3
+	DefaultTeamIdeal = 5
+	DefaultTeamMax   = 6
+)
+
+// Config is one event's settings. Leave a size out (or 0) to get the default.
 type Config struct {
-	Title      string  `json:"title"`
-	TeamMin    int     `json:"teamMin"`
-	TeamTarget int     `json:"teamTarget"`
-	TeamMax    int     `json:"teamMax"`
-	MergeTime  string  `json:"mergeTime,omitempty"`
-	Briefs     []Brief `json:"briefs"`
+	Title     string `json:"title"`
+	TeamMin   int    `json:"teamMin,omitempty"`   // fewer than this here at the merge time: the team is short (default 3)
+	TeamIdeal int    `json:"teamIdeal,omitempty"` // the size to aim for (default 5)
+	TeamMax   int    `json:"teamMax,omitempty"`   // the largest planned team (default 6)
+	// WalkInReserve is how many seats to leave open in each team when there is a choice, so
+	// people who turn up without registering have somewhere to go. A team at the maximum cannot take
+	// a walk-in. Leave it out for the default of 1; set 0 to fill teams to the maximum.
+	WalkInReserve *int    `json:"walkInReserve,omitempty"`
+	MergeTime     string  `json:"mergeTime,omitempty"`
+	Briefs        []Brief `json:"briefs"`
+}
+
+// WithDefaults fills in sizes left out.
+func (c Config) WithDefaults() Config {
+	if c.TeamMin == 0 {
+		c.TeamMin = DefaultTeamMin
+	}
+	if c.TeamIdeal == 0 {
+		c.TeamIdeal = DefaultTeamIdeal
+	}
+	if c.TeamMax == 0 {
+		c.TeamMax = DefaultTeamMax
+	}
+	return c
+}
+
+// Reserve is the walk-in reserve, never more than leaves room for a minimum-size team.
+func (c Config) Reserve() int {
+	r := 1
+	if c.WalkInReserve != nil {
+		r = *c.WalkInReserve
+	}
+	if r < 0 {
+		r = 0
+	}
+	if c.TeamMax-r < c.TeamMin {
+		r = c.TeamMax - c.TeamMin
+	}
+	return r
 }
 
 // Team is a planned team.

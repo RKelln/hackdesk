@@ -22,7 +22,7 @@ people.
    (`plan` shows no names by default). Nothing requires one.
 6. **Reusable.** Themes, team sizes, merge time and form columns are all in `event.json`.
 
-## What exists (v0.0.1)
+## What exists
 
 - `internal/model`: Person, Brief, Config, Team.
 - `internal/importer`: CSV to roster. Named columns only, latest-registration-wins, teammate names matched
@@ -34,14 +34,15 @@ people.
 - `internal/engine/checkin.go`: arrivals state (only ever added, so desks combine without clashes),
   merged views, whole-team merge suggestions, walk-in placement, existing-team headcounts.
 - `internal/board`: the offline board (page and engine are embedded).
-- `cmd/hackdesk`: `import`, `plan`, `board`.
+- `internal/engine/edit.go`: overrides, `Check`, `Move` (the assistant review loop).
+- `cmd/hackdesk`: `import`, `plan`, `facts`, `check`, `move`, `board`.
 
 ## Roadmap
 
 1. **Existing teams in the board** (venue-made teams with a headcount and no names). Engine support is in;
    the board page and `plan` do not use it yet.
 2. **Generated merge neighbours with sizes in mind** (done by theme distance now).
-3. **`hackdesk serve`**: one small server on the organiser's laptop or box. Staff check people in from any
+3. **`hackdesk serve`** (design and threat model in `docs/SERVE.md`): one small server on the organiser's laptop or box. Staff check people in from any
    device on the venue network; desks stay in sync live; a team-builder screen shows team sizes and merges;
    data in one file with atomic writes and a delete command. Staff passcode. No participant self-lookup
    by default (name matching is unreliable and it exposes the roster). Needs the venue's agreement before

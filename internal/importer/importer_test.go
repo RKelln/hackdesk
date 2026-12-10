@@ -1,6 +1,7 @@
 package importer
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -16,7 +17,7 @@ const form = "\xef\xbb\xbfName,Email,Theme,Role,Teammates,Participation,Diet\n" 
 	"Ann Fakelee,a@x.test,Equality,Builder: makes it,,solo,\n"
 
 var briefs = []model.Brief{{ID: "priv", Label: "Privacy"}, {ID: "access", Label: "Access"}, {ID: "equal", Label: "Equality"}}
-var ic = Config{Name: "Name", Brief: "Theme", Role: "Role", With: "Teammates", Closed: &Closed{Column: "Participation", Contains: "already have a team"}}
+var ic = Config{Name: Cols{"Name"}, Brief: "Theme", Role: "Role", With: Cols{"Teammates"}, Closed: &Closed{Column: "Participation", Contains: "already have a team"}}
 
 func TestImportReadsOnlyNamedColumnsAndTidiesNames(t *testing.T) {
 	r, err := Import(strings.NewReader(form), ic, briefs)
@@ -50,7 +51,7 @@ func TestLatestRegistrationWinsAndRoleIsTrimmed(t *testing.T) {
 	if r.People[1].Role != "" {
 		t.Fatalf("'Not sure' should be no role: %+v", r.People[1])
 	}
-	if !strings.Contains(strings.Join(r.Notes, "\n"), "1 form rows were a second") {
+	if !strings.Contains(strings.Join(r.Notes, "\n"), "1 rows were a second") {
 		t.Fatalf("notes %v", r.Notes)
 	}
 }
@@ -92,3 +93,78 @@ func TestUnknownBriefIsReported(t *testing.T) {
 }
 
 func contains(xs []string, x string) bool { return has(xs, x) }
+
+func run(t *testing.T, in string, c Config, bs []model.Brief) Result {
+	t.Helper()
+	r, err := Import(strings.NewReader(in), c, bs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestOtherFormatsAndColumnReferences(t *testing.T) {
+	bs := []model.Brief{{ID: "priv", Label: "Privacy"}}
+	want := func(r Result) {
+		t.Helper()
+		if len(r.People) != 2 || r.People[0].Name != "Ann Fakelee" || r.People[0].Brief != "priv" || r.People[1].Name != "Bo Fakeson" {
+			t.Fatalf("%+v", r.People)
+		}
+	}
+	c := Config{Name: Cols{"name"}, Brief: "THEME"}                                                    // different case from the header
+	want(run(t, "Name\tTheme\nAnn Fakelee\tPrivacy\nBo Fakeson\t\n", c, bs))                           // tab
+	want(run(t, "Name;Theme\nAnn Fakelee;Privacy\nBo Fakeson;\n", c, bs))                              // semicolon
+	want(run(t, "Name|Theme\nAnn Fakelee|Privacy\nBo Fakeson|\n", c, bs))                              // pipe
+	want(run(t, `[{"Name":"Ann Fakelee","Theme":"Privacy"},{"Name":"Bo Fakeson"}]`, c, bs))            // JSON
+	want(run(t, "x,y\nAnn Fakelee,Privacy\nBo Fakeson,\n", Config{Name: Cols{"#1"}, Brief: "#2"}, bs)) // by position
+}
+
+func TestNameSplitAcrossColumns(t *testing.T) {
+	r := run(t, "First,Last\nann,fakelee\nBo,Fakeson\n", Config{Name: Cols{"First", "Last"}}, nil)
+	if r.People[0].Name != "Ann Fakelee" || r.People[1].Name != "Bo Fakeson" {
+		t.Fatalf("%+v", r.People)
+	}
+	var c Config
+	if err := json.Unmarshal([]byte(`{"name": ["First", "Last"], "with": "W"}`), &c); err != nil || len(c.Name) != 2 || len(c.With) != 1 {
+		t.Fatalf("%v %+v", err, c)
+	}
+}
+
+func TestAliasesDerivedBriefsAndMultiSelect(t *testing.T) {
+	bs := []model.Brief{{ID: "priv", Label: "Privacy", Aliases: []string{"Keeping data private"}}, {ID: "sec", Label: "Security"}}
+	r := run(t, "Name,Theme\nAnn,Keeping data private\nBo,\"Space; Security\"\nCy,priv\n", Config{Name: Cols{"Name"}, Brief: "Theme"}, bs)
+	if r.People[0].Brief != "priv" || r.People[1].Brief != "sec" || r.People[2].Brief != "priv" {
+		t.Fatalf("%+v", r.People)
+	}
+	d := run(t, "Name,Theme\nAnn,Alpha\nBo,Beta\nCy,alpha\n", Config{Name: Cols{"Name"}, Brief: "Theme"}, nil)
+	if len(d.Briefs) != 2 || d.People[0].Brief != d.People[2].Brief || d.People[0].Brief == d.People[1].Brief {
+		t.Fatalf("%+v %+v", d.Briefs, d.People)
+	}
+}
+
+func TestRoleSettings(t *testing.T) {
+	in := "Name,Role\nAnn,Builder: makes\nBo,Maybe\nCy,Anything\n"
+	r := run(t, in, Config{Name: Cols{"Name"}, Role: "Role", NoRole: []string{"maybe"}}, nil)
+	if r.People[0].Role != "Builder" || r.People[1].Role != "" || r.People[2].Role != "Anything" {
+		t.Fatalf("%+v", r.People)
+	}
+	r = run(t, in, Config{Name: Cols{"Name"}, Role: "Role", RoleDelimiter: "none"}, nil)
+	if r.People[0].Role != "Builder: makes" {
+		t.Fatalf("%+v", r.People[0])
+	}
+}
+
+func TestClosedEquals(t *testing.T) {
+	r := run(t, "Name,Mode\nAnn,Team\nBo,team and more\n", Config{Name: Cols{"Name"}, Closed: &Closed{Column: "Mode", Equals: "team"}}, nil)
+	if !r.People[0].Closed {
+		t.Fatalf("%+v", r.People)
+	}
+}
+
+func TestBadInputsSaySoPlainly(t *testing.T) {
+	for in, want := range map[string]string{"": "empty", "Name\n": "no rows", "[1,2]": "JSON"} {
+		if _, err := Import(strings.NewReader(in), Config{Name: Cols{"Name"}}, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v", in, err)
+		}
+	}
+}

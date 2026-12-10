@@ -4,7 +4,7 @@ Software for people who run a community hackathon: read the registration form, f
 and handle the people who do not show up. It is made for events where most people are beginners, many
 are not confident with computers, and the room is a public library or community centre.
 
-**Status:** v0.0.1, early. Import, team planning and an offline check-in board work and are tested on
+**Status:** v0.0.x, early. Import, team planning and an offline check-in board work and are tested on
 invented data. A live multi-desk check-in server, venue-made teams and an AI-agent export are planned
 (see `docs/DESIGN.md`). It was first used for a library hackathon.
 
@@ -13,8 +13,17 @@ invented data. A live multi-desk check-in server, venue-made teams and an AI-age
 ```sh
 hackdesk import --form export.csv     # form export -> roster.json (reads only the columns you name)
 hackdesk plan                         # roster.json -> teams.json, with notes on what it did
+hackdesk facts                        # the roster without names, for an assistant to read
+hackdesk check                        # nobody lost or doubled; sizes; seats free for walk-ins
+hackdesk move --to t2 p5 p7           # a small change to a finished plan
 hackdesk board                        # teams -> board.html: an offline check-in board
 ```
+
+Team sizes are settings: `teamMin` (default 3), `teamIdeal` (5), `teamMax` (6), and `walkInReserve`
+(default 1: leave a seat free in each team where there is a choice, so unregistered people have a place).
+Input is not assumed: CSV, TSV, semicolon or pipe files, or a JSON array; columns by header (any case) or
+position; names across several columns; theme aliases. Or write `roster.json` yourself. See
+`docs/FORMATS.md`.
 
 - **Import** reads only the columns `event.json` names. Emails, phone numbers, dietary and
   accessibility answers are never read. People who registered twice are merged (latest answers win).

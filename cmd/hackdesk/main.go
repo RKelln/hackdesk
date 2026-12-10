@@ -26,7 +26,10 @@ type Event struct {
 const usage = `hackdesk: run a community hackathon.
 
   hackdesk import --form export.csv     read the registration form into roster.json
-  hackdesk plan                         form teams from roster.json into teams.json
+  hackdesk plan [--overrides o.json]    form teams from roster.json into teams.json
+  hackdesk facts                        the roster without names (for an assistant to read)
+  hackdesk check                        check teams.json: nobody lost or doubled, sizes, walk-in seats
+  hackdesk move --to t2 p5 p7           move people between teams (or --new "Label"); --force for closed groups
   hackdesk board                        build the offline check-in board (board.html)
   hackdesk version
 
@@ -48,6 +51,12 @@ func main() {
 		err = cmdPlan(os.Args[2:])
 	case "board":
 		err = cmdBoard(os.Args[2:])
+	case "facts":
+		err = cmdFacts(os.Args[2:])
+	case "check":
+		err = cmdCheck(os.Args[2:])
+	case "move":
+		err = cmdMove(os.Args[2:])
 	case "version", "--version":
 		fmt.Println("hackdesk", version)
 	case "help", "-h", "--help":
@@ -101,6 +110,13 @@ func cmdImport(args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(res.Briefs) > 0 {
+		ev.Briefs = res.Briefs
+		if err := saveBriefs(*event, res.Briefs); err != nil {
+			return err
+		}
+		fmt.Printf("Saved %d briefs into %s.\n", len(res.Briefs), *event)
+	}
 	if err := engine.Validate(res.People, ev.Config); err != nil {
 		return err
 	}
@@ -120,6 +136,7 @@ func cmdPlan(args []string) error {
 	roster := fs.String("roster", "roster.json", "the roster")
 	out := fs.String("out", "teams.json", "where to write the teams")
 	names := fs.Bool("names", false, "show names (default shows ids only, safe to share with an AI)")
+	overrides := fs.String("overrides", "", "lasting changes to the roster facts (together, closed, brief, role, apart)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -130,6 +147,16 @@ func cmdPlan(args []string) error {
 	}
 	if err := readJSON(*roster, &people); err != nil {
 		return err
+	}
+	if *overrides != "" {
+		var ov engine.Overrides
+		if err := readJSON(*overrides, &ov); err != nil {
+			return err
+		}
+		var err error
+		if people, err = engine.ApplyOverrides(people, ov); err != nil {
+			return err
+		}
 	}
 	res, err := engine.Plan(people, ev.Config)
 	if err != nil {
@@ -189,5 +216,147 @@ func cmdBoard(args []string) error {
 		return err
 	}
 	fmt.Printf("Wrote %s (%d people, %d teams). It holds real names: keep it private.\n", *out, len(people), len(ts))
+	return nil
+}
+
+// saveBriefs writes derived briefs into event.json and keeps every other setting as it was.
+func saveBriefs(path string, briefs []model.Brief) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(b, &m); err != nil {
+		return fmt.Errorf("%s is not valid JSON: %w", path, err)
+	}
+	bb, _ := json.Marshal(briefs)
+	m["briefs"] = bb
+	out, _ := json.MarshalIndent(m, "", "  ")
+	return os.WriteFile(path, append(out, '\n'), 0o644)
+}
+
+func loadAll(event, roster, teams string) (Event, []model.Person, []model.Team, error) {
+	var ev Event
+	var people []model.Person
+	var ts []model.Team
+	for _, f := range []struct {
+		p string
+		v any
+	}{{event, &ev}, {roster, &people}, {teams, &ts}} {
+		if f.p == "" {
+			continue
+		}
+		if err := readJSON(f.p, f.v); err != nil {
+			return ev, nil, nil, err
+		}
+	}
+	return ev, people, ts, nil
+}
+
+// cmdFacts prints the roster with no names, so an assistant can read the facts and suggest changes.
+func cmdFacts(args []string) error {
+	fs := flag.NewFlagSet("facts", flag.ContinueOnError)
+	event := fs.String("event", "event.json", "event settings")
+	roster := fs.String("roster", "roster.json", "the roster")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ev, people, _, err := loadAll(*event, *roster, "")
+	if err != nil {
+		return err
+	}
+	cfg := ev.Config.WithDefaults()
+	label := map[string]string{}
+	for _, b := range cfg.Briefs {
+		label[b.ID] = b.Label
+	}
+	type fact struct {
+		ID     string   `json:"id"`
+		Brief  string   `json:"brief,omitempty"`
+		Role   string   `json:"role,omitempty"`
+		With   []string `json:"with,omitempty"`
+		Closed bool     `json:"closed,omitempty"`
+	}
+	var fs2 []fact
+	count := map[string]int{}
+	for _, p := range people {
+		fs2 = append(fs2, fact{p.ID, p.Brief, p.Role, p.With, p.Closed})
+		k := p.Brief
+		if k == "" {
+			k = "(none)"
+		}
+		count[k]++
+	}
+	out := map[string]any{
+		"settings": map[string]any{"teamMin": cfg.TeamMin, "teamIdeal": cfg.TeamIdeal, "teamMax": cfg.TeamMax, "walkInReserve": cfg.Reserve(), "mergeTime": cfg.MergeTime},
+		"briefs":   cfg.Briefs, "peopleByBrief": count, "people": fs2,
+	}
+	b, _ := json.MarshalIndent(out, "", "  ")
+	fmt.Println(string(b))
+	return nil
+}
+
+func cmdCheck(args []string) error {
+	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	event := fs.String("event", "event.json", "event settings")
+	roster := fs.String("roster", "roster.json", "the roster")
+	teams := fs.String("teams", "teams.json", "the teams")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	ev, people, ts, err := loadAll(*event, *roster, *teams)
+	if err != nil {
+		return err
+	}
+	rep := engine.Check(people, ts, ev.Config)
+	for _, e := range rep.Errors {
+		fmt.Println("ERROR  ", e)
+	}
+	for _, w := range rep.Warnings {
+		fmt.Println("warning", w)
+	}
+	fmt.Printf("%d people, %d teams, %d seats free for walk-ins, %d errors, %d warnings.\n", len(people), len(ts), rep.OpenSeats, len(rep.Errors), len(rep.Warnings))
+	if len(rep.Errors) > 0 {
+		return fmt.Errorf("the teams cannot be used as they are")
+	}
+	return nil
+}
+
+func cmdMove(args []string) error {
+	fs := flag.NewFlagSet("move", flag.ContinueOnError)
+	event := fs.String("event", "event.json", "event settings")
+	roster := fs.String("roster", "roster.json", "the roster")
+	teams := fs.String("teams", "teams.json", "the teams")
+	to := fs.String("to", "", "the team id to move them to")
+	newTeam := fs.String("new", "", "make a new team with this label and move them there")
+	force := fs.Bool("force", false, "allow moving people out of, or into, a closed group")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if (*to == "") == (*newTeam == "") {
+		return fmt.Errorf("give exactly one of --to TEAM or --new LABEL, then the person ids")
+	}
+	if fs.NArg() == 0 {
+		return fmt.Errorf("name the people to move (ids like p5 p7)")
+	}
+	ev, people, ts, err := loadAll(*event, *roster, *teams)
+	if err != nil {
+		return err
+	}
+	moved, err := engine.Move(ts, fs.Args(), *to, *newTeam, *force, ev.Config)
+	if err != nil {
+		return err
+	}
+	rep := engine.Check(people, moved, ev.Config)
+	if len(rep.Errors) > 0 {
+		return fmt.Errorf("that move would leave the plan unusable: %s", strings.Join(rep.Errors, "; "))
+	}
+	if err := writeJSON(*teams, moved, 0o600); err != nil {
+		return err
+	}
+	fmt.Printf("Moved %d people. %d teams, %d seats free for walk-ins.\n", fs.NArg(), len(moved), rep.OpenSeats)
+	for _, w := range rep.Warnings {
+		fmt.Println("warning", w)
+	}
 	return nil
 }

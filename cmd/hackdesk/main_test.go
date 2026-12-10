@@ -60,7 +60,7 @@ func TestImportPlanBoard(t *testing.T) {
 
 func TestPlanRefusesBadSettings(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "event.json"), []byte(`{"teamMin": 6, "teamTarget": 5, "teamMax": 4, "briefs": []}`), 0o600)
+	os.WriteFile(filepath.Join(dir, "event.json"), []byte(`{"teamMin": 6, "teamIdeal": 5, "teamMax": 4, "briefs": []}`), 0o600)
 	os.WriteFile(filepath.Join(dir, "roster.json"), []byte(`[]`), 0o600)
 	err := cmdPlan([]string{"--event", filepath.Join(dir, "event.json"), "--roster", filepath.Join(dir, "roster.json"), "--out", filepath.Join(dir, "t.json")})
 	if err == nil || !strings.Contains(err.Error(), "teamMin") {

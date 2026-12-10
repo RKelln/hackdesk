@@ -7,7 +7,7 @@ import (
 	"github.com/RKelln/hackdesk/internal/model"
 )
 
-var cfg = model.Config{Title: "Test <b>", TeamMin: 4, TeamTarget: 5, TeamMax: 6, MergeTime: "10:15", Briefs: []model.Brief{{ID: "a", Label: "Alpha"}}}
+var cfg = model.Config{Title: "Test <b>", TeamMin: 4, TeamIdeal: 5, TeamMax: 6, MergeTime: "10:15", Briefs: []model.Brief{{ID: "a", Label: "Alpha"}}}
 var ps = []model.Person{{ID: "p1", Name: "Ann Fakelee", Brief: "a", Role: "Builder"}, {ID: "p2", Name: "Bo </script> Fakeson"}}
 
 func TestBuildEmbedsDataAndStaysSafe(t *testing.T) {

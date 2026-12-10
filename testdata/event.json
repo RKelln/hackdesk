@@ -1,6 +1,6 @@
 {
   "title": "Sample hackathon check-in",
-  "teamMin": 4, "teamTarget": 5, "teamMax": 6, "mergeTime": "10:15",
+  "teamMin": 4, "teamIdeal": 5, "teamMax": 6, "mergeTime": "10:15",
   "briefs": [
     {"id": "priv", "label": "Privacy", "near": ["sec"]},
     {"id": "sec", "label": "Security", "near": ["priv"]},

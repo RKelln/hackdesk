@@ -13,7 +13,7 @@ import (
 // All names and briefs here are invented.
 
 var cfg = model.Config{
-	Title: "Test", TeamMin: 4, TeamTarget: 5, TeamMax: 6,
+	Title: "Test", TeamMin: 4, TeamIdeal: 5, TeamMax: 6,
 	Briefs: []model.Brief{
 		{ID: "priv", Label: "Privacy", Near: []string{"sec", "access"}},
 		{ID: "sec", Label: "Security", Near: []string{"priv"}},
@@ -116,7 +116,7 @@ func TestNoValidSplitMakesOneBiggerTeam(t *testing.T) {
 	if !reflect.DeepEqual(sizes(r), []int{7}) {
 		t.Fatalf("sizes %v", sizes(r))
 	}
-	for n, want := range map[int]int{1: 1, 3: 1, 4: 1, 6: 1, 8: 2, 11: 2, 12: 2, 13: 3, 16: 3, 19: 4} {
+	for n, want := range map[int]int{1: 1, 3: 1, 4: 1, 6: 1, 8: 2, 11: 2, 12: 3, 13: 3, 16: 4, 19: 4} {
 		if got := teamCount(n, cfg); got != want {
 			t.Errorf("teamCount(%d) = %d, want %d", n, got, want)
 		}
@@ -212,7 +212,7 @@ func TestValidateSaysWhatIsWrong(t *testing.T) {
 			t.Fatalf("want %q, got %v", want, err)
 		}
 	}
-	bad(people("priv", 2, 1), model.Config{TeamMin: 5, TeamTarget: 4, TeamMax: 6}, "teamMin")
+	bad(people("priv", 2, 1), model.Config{TeamMin: 5, TeamIdeal: 4, TeamMax: 6}, "teamMin")
 	bad([]model.Person{{ID: "a"}, {ID: "a"}}, cfg, "different")
 	bad([]model.Person{{ID: "a", Brief: "nope"}}, cfg, "not in the config")
 	bad([]model.Person{{ID: "a", With: []string{"zz"}}}, cfg, "not on the roster")
@@ -259,5 +259,43 @@ func TestPlanInvariantsOnRandomRosters(t *testing.T) {
 			t.Fatal(err)
 		}
 		checkOnce(t, ps, r)
+	}
+}
+
+func TestDefaultsApplyWhenSizesAreLeftOut(t *testing.T) {
+	c := model.Config{Briefs: cfg.Briefs}
+	r, err := Plan(people("priv", 10, 1), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sizes(r), []int{5, 5}) {
+		t.Fatalf("sizes %v", sizes(r))
+	}
+	d := c.WithDefaults()
+	if d.TeamMin != 3 || d.TeamIdeal != 5 || d.TeamMax != 6 || d.Reserve() != 1 {
+		t.Fatalf("%+v", d)
+	}
+}
+
+func TestWalkInReserveKeepsASeatFreeWhenThereIsAChoice(t *testing.T) {
+	zero := 0
+	ps := people("priv", 12, 1)
+	r, _ := Plan(ps, model.Config{TeamMin: 3, TeamIdeal: 5, TeamMax: 6, Briefs: cfg.Briefs})
+	for _, tm := range r.Teams {
+		if len(tm.Members) > 5 {
+			t.Fatalf("a team has %d, no seat for a walk-in: %v", len(tm.Members), sizes(r))
+		}
+	}
+	r, _ = Plan(ps, model.Config{TeamMin: 3, TeamIdeal: 5, TeamMax: 6, WalkInReserve: &zero, Briefs: cfg.Briefs})
+	if !reflect.DeepEqual(sizes(r), []int{6, 6}) {
+		t.Fatalf("reserve 0 should fill to the maximum: %v", sizes(r))
+	}
+}
+
+func TestReserveNeverForcesTeamsBelowTheMinimum(t *testing.T) {
+	big := 99
+	c := model.Config{TeamMin: 4, TeamIdeal: 5, TeamMax: 6, WalkInReserve: &big}
+	if c.WithDefaults().Reserve() != 2 { // max - min
+		t.Fatalf("reserve %d", c.Reserve())
 	}
 }

@@ -169,7 +169,10 @@ func Low(v View, st *State, cfg model.Config) bool {
 }
 
 // Full reports whether a team is at teamMax.
-func Full(v View, st *State, cfg model.Config) bool { return Present(v, st) >= cfg.TeamMax }
+func Full(v View, st *State, cfg model.Config) bool {
+	cfg = cfg.WithDefaults()
+	return Present(v, st) >= cfg.TeamMax
+}
 
 // Merge is a suggested merge of one whole team into another.
 type Merge struct {
@@ -183,6 +186,7 @@ type Merge struct {
 // first neighbour that would stay within teamMax, else the first neighbour. A closed group is
 // never merged away but may be a destination.
 func SuggestMerges(views []View, st *State, cfg model.Config) []Merge {
+	cfg = cfg.WithDefaults()
 	type u struct {
 		id       string
 		size     int

@@ -33,8 +33,9 @@ func (p *pool) add(u *unit) { p.units = append(p.units, u); p.n += len(u.ids) }
 
 // Validate checks the config and the roster, and says what is wrong in plain words.
 func Validate(people []model.Person, cfg model.Config) error {
-	if cfg.TeamMin < 1 || cfg.TeamMin > cfg.TeamTarget || cfg.TeamTarget > cfg.TeamMax {
-		return fmt.Errorf("team sizes must satisfy 1 <= teamMin <= teamTarget <= teamMax (got %d, %d, %d)", cfg.TeamMin, cfg.TeamTarget, cfg.TeamMax)
+	cfg = cfg.WithDefaults()
+	if cfg.TeamMin < 1 || cfg.TeamMin > cfg.TeamIdeal || cfg.TeamIdeal > cfg.TeamMax {
+		return fmt.Errorf("team sizes must satisfy 1 <= teamMin <= teamIdeal <= teamMax (got %d, %d, %d)", cfg.TeamMin, cfg.TeamIdeal, cfg.TeamMax)
 	}
 	briefs := map[string]bool{}
 	for _, b := range cfg.Briefs {
@@ -72,12 +73,13 @@ func Validate(people []model.Person, cfg model.Config) error {
 
 // Plan forms teams. Rules: people who asked to be together stay together; a closed group is its
 // own team, never split and never mixed; people with the same brief fill teams of about
-// teamTarget; a brief too small for a team folds, whole, into the nearest brief; people with no
+// teamIdeal; a brief too small for a team folds, whole, into the nearest brief; people with no
 // brief fill the smallest teams; roles are spread where they can be.
 func Plan(people []model.Person, cfg model.Config) (Result, error) {
 	if err := Validate(people, cfg); err != nil {
 		return Result{}, err
 	}
+	cfg = cfg.WithDefaults()
 	var res Result
 	units := components(people, cfg)
 	label := map[string]string{}
@@ -200,50 +202,10 @@ func Plan(people []model.Person, cfg model.Config) (Result, error) {
 		teams = append(teams, b)
 		res.Notes = append(res.Notes, fmt.Sprintf("A group of %d asked to stay as they are: %s stays whole, at any size.", len(u.ids), b.team.Label))
 	}
-	// Merge neighbours: same brief first, then near briefs, then the rest; the smallest first.
-	for _, t := range teams {
-		type cand struct {
-			id   string
-			keys [4]int
-		}
-		var cs []cand
-		for _, o := range teams {
-			if o == t {
-				continue
-			}
-			var k [4]int
-			switch {
-			case t.team.Together:
-				if !o.team.Together {
-					k[0] = 1
-				}
-			case o.team.Together:
-				k[0] = 2
-			case o.pool == t.pool:
-				k[0] = 0
-			default:
-				k[0] = 1
-				k[1] = nearRank(cfg, pools[t.pool].briefs, pools[o.pool].briefs)
-			}
-			k[2] = o.sz
-			k[3] = indexOf(teams, o)
-			cs = append(cs, cand{o.team.ID, k})
-		}
-		sort.SliceStable(cs, func(i, j int) bool {
-			for x := 0; x < 4; x++ {
-				if cs[i].keys[x] != cs[j].keys[x] {
-					return cs[i].keys[x] < cs[j].keys[x]
-				}
-			}
-			return false
-		})
-		for _, c := range cs {
-			t.team.Merge = append(t.team.Merge, c.id)
-		}
-	}
 	for _, t := range teams {
 		res.Teams = append(res.Teams, t.team)
 	}
+	Neighbours(res.Teams, cfg)
 	return res, nil
 }
 
@@ -263,8 +225,11 @@ func put(bs []*built, u *unit, cfg model.Config) {
 			continue
 		}
 		cost := t.sz * 10
-		if t.sz+len(u.ids) > cfg.TeamMax {
+		switch {
+		case t.sz+len(u.ids) > cfg.TeamMax:
 			cost += 1000
+		case t.sz+len(u.ids) > cfg.TeamMax-cfg.Reserve():
+			cost += 40 // keeps a seat free for a walk-in where there is a choice
 		}
 		for _, r := range u.roles {
 			cost += t.role[r] * 3
@@ -402,19 +367,25 @@ func firstRank(p *pool, rank map[string]int) int {
 	return best
 }
 
-// teamCount is how many teams a pool of n people makes: about n/target, with every team within
-// [min, max] when that is possible. When no split fits (7 people, sizes 4 to 6), fewer and bigger
-// teams win: a team over the maximum is better than one under the minimum.
+// teamCount is how many teams a pool of n people makes: about n/ideal, every team within
+// [min, max] when that is possible, and (when there is room to) planned at most max minus the
+// walk-in reserve so each team can take a walk-in. When no split fits (7 people, sizes 4 to 6),
+// fewer and bigger teams win: a team over the maximum is better than one under the minimum.
 func teamCount(n int, cfg model.Config) int {
-	lo := (n + cfg.TeamMax - 1) / cfg.TeamMax
 	hi := n / cfg.TeamMin
 	if hi < 1 {
 		return 1
 	}
-	if lo > hi {
+	loMax := (n + cfg.TeamMax - 1) / cfg.TeamMax
+	if loMax > hi {
 		return hi
 	}
-	k := (n + cfg.TeamTarget/2) / cfg.TeamTarget
+	cap := cfg.TeamMax - cfg.Reserve()
+	lo := (n + cap - 1) / cap
+	if lo > hi {
+		lo = hi
+	}
+	k := (n + cfg.TeamIdeal/2) / cfg.TeamIdeal
 	if k < lo {
 		k = lo
 	}
@@ -439,4 +410,65 @@ func indexOf(ts []*built, t *built) int {
 		}
 	}
 	return -1
+}
+
+// Neighbours sets each team's Merge list: where it should go if it turns out short. Same brief
+// first, then nearer briefs, then the rest, the smallest first. A closed group goes to other closed
+// groups first. It uses the planned sizes, so call it again after teams are changed.
+func Neighbours(teams []model.Team, cfg model.Config) {
+	labelID := map[string]string{}
+	for _, b := range cfg.Briefs {
+		labelID[b.Label] = b.ID
+	}
+	idsOf := func(brief string) []string {
+		var out []string
+		for _, l := range strings.Split(brief, " / ") {
+			if id := labelID[l]; id != "" {
+				out = append(out, id)
+			}
+		}
+		return out
+	}
+	for i := range teams {
+		t := &teams[i]
+		type cand struct {
+			id   string
+			keys [4]int
+		}
+		var cs []cand
+		for j, o := range teams {
+			if j == i {
+				continue
+			}
+			var k [4]int
+			switch {
+			case t.Together:
+				if !o.Together {
+					k[0] = 1
+				}
+			case o.Together:
+				k[0] = 2
+			case o.Brief == t.Brief:
+				k[0] = 0
+			default:
+				k[0] = 1
+				k[1] = nearRank(cfg, idsOf(t.Brief), idsOf(o.Brief))
+			}
+			k[2] = len(o.Members)
+			k[3] = j
+			cs = append(cs, cand{o.ID, k})
+		}
+		sort.SliceStable(cs, func(a, b int) bool {
+			for x := 0; x < 4; x++ {
+				if cs[a].keys[x] != cs[b].keys[x] {
+					return cs[a].keys[x] < cs[b].keys[x]
+				}
+			}
+			return false
+		})
+		t.Merge = t.Merge[:0]
+		for _, c := range cs {
+			t.Merge = append(t.Merge, c.id)
+		}
+	}
 }

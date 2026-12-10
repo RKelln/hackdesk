@@ -1,38 +1,74 @@
-// Package importer turns a form export (CSV) into a roster. It reads only the columns the import
-// config names, so emails, phone numbers, dietary and accessibility answers are never read.
+// Package importer turns a form export into a roster. It reads only the columns the import config
+// names, so emails, phone numbers, dietary and accessibility answers are never read.
+//
+// Accepted inputs: delimited text (comma, tab, semicolon or pipe, found from the header line) and a
+// JSON array of objects. A column is named by its exact header, the same in any case, or by position
+// ("#3"). Excel files: save as CSV first.
 package importer
 
 import (
 	"bytes"
 	"encoding/csv"
+	"encoding/json"
 	"fmt"
 	"io"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/RKelln/hackdesk/internal/model"
 )
 
-// Config says which columns hold what. Only these columns are read.
-type Config struct {
-	IDPrefix string  `json:"idPrefix,omitempty"` // default "p"
-	Name     string  `json:"name"`               // column with the person's name (required)
-	Brief    string  `json:"brief,omitempty"`    // column with the theme they chose
-	Role     string  `json:"role,omitempty"`     // column with the role they chose (text before ":" is used)
-	With     string  `json:"with,omitempty"`     // free text naming the people they want to be with
-	Closed   *Closed `json:"closed,omitempty"`   // when the answer in Column contains Contains (any case), they want to stay as they are
+// Cols is one column name or several (a JSON string or an array of strings).
+type Cols []string
+
+// UnmarshalJSON accepts "Name" or ["First name", "Last name"].
+func (c *Cols) UnmarshalJSON(b []byte) error {
+	var one string
+	if err := json.Unmarshal(b, &one); err == nil {
+		if one == "" {
+			*c = nil
+		} else {
+			*c = Cols{one}
+		}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return fmt.Errorf("a column must be a name or a list of names")
+	}
+	*c = many
+	return nil
 }
 
-// Closed marks people who asked to stay as a team.
+// Config says which columns hold what. Only these columns are read.
+type Config struct {
+	IDPrefix string `json:"idPrefix,omitempty"` // default "p"
+	Name     Cols   `json:"name"`               // required; several columns are joined with a space ("First", "Last")
+	Brief    string `json:"brief,omitempty"`    // the theme they chose
+	Role     string `json:"role,omitempty"`     // the role they chose
+	// RoleDelimiter: only the text before it is the role ("Builder: makes it" -> "Builder"). Default ":".
+	// Set to "none" to keep the whole answer.
+	RoleDelimiter string `json:"roleDelimiter,omitempty"`
+	// NoRole lists answers that mean no role (any case). Default: not sure, no preference, none, n/a.
+	NoRole []string `json:"noRole,omitempty"`
+	With   Cols     `json:"with,omitempty"` // free text naming the people they want to be with
+	Closed *Closed  `json:"closed,omitempty"`
+}
+
+// Closed marks people who asked to stay as a team: the answer in Column contains Contains (any case),
+// or equals Equals.
 type Closed struct {
 	Column   string `json:"column"`
-	Contains string `json:"contains"`
+	Contains string `json:"contains,omitempty"`
+	Equals   string `json:"equals,omitempty"`
 }
 
 // Result is a roster plus plain-language notes for the person running the import.
 type Result struct {
 	People []model.Person
+	Briefs []model.Brief // set only when the config had none: the distinct themes found
 	Notes  []string
 }
 
@@ -54,90 +90,234 @@ func tidy(s string) string {
 	return s
 }
 
-// Import reads a CSV. If the same person (same name, ignoring case and spacing) appears more
-// than once, the latest row wins, and the notes say so.
+// table is a header and rows.
+type table struct {
+	header []string
+	rows   [][]string
+}
+
+// readTable reads delimited text or a JSON array of objects.
+func readTable(raw []byte) (*table, error) {
+	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
+	trim := bytes.TrimSpace(raw)
+	if len(trim) == 0 {
+		return nil, fmt.Errorf("the file is empty")
+	}
+	if trim[0] == '[' {
+		var objs []map[string]any
+		dec := json.NewDecoder(bytes.NewReader(trim))
+		dec.UseNumber()
+		if err := dec.Decode(&objs); err != nil {
+			return nil, fmt.Errorf("the file looks like JSON but is not an array of objects: %w", err)
+		}
+		t := &table{}
+		idx := map[string]int{}
+		for _, o := range objs {
+			keys := make([]string, 0, len(o))
+			for k := range o {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				if _, ok := idx[k]; !ok {
+					idx[k] = len(t.header)
+					t.header = append(t.header, k)
+				}
+			}
+		}
+		for _, o := range objs {
+			row := make([]string, len(t.header))
+			for k, v := range o {
+				row[idx[k]] = jsonString(v)
+			}
+			t.rows = append(t.rows, row)
+		}
+		if len(t.rows) == 0 {
+			return nil, fmt.Errorf("the JSON array is empty")
+		}
+		return t, nil
+	}
+	first := string(raw)
+	if i := strings.IndexAny(first, "\r\n"); i >= 0 {
+		first = first[:i]
+	}
+	comma := ','
+	best := 0
+	for _, d := range []rune{',', '\t', ';', '|'} {
+		if n := strings.Count(first, string(d)); n > best {
+			best, comma = n, d
+		}
+	}
+	cr := csv.NewReader(bytes.NewReader(raw))
+	cr.Comma = comma
+	cr.LazyQuotes = true
+	cr.FieldsPerRecord = -1
+	rows, err := cr.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("could not read the file as delimited text: %w", err)
+	}
+	if len(rows) < 2 {
+		return nil, fmt.Errorf("the file has a header and no rows")
+	}
+	return &table{header: rows[0], rows: rows[1:]}, nil
+}
+
+func jsonString(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return ""
+	case string:
+		return x
+	case []any:
+		var parts []string
+		for _, e := range x {
+			parts = append(parts, jsonString(e))
+		}
+		return strings.Join(parts, "; ")
+	case json.Number:
+		return x.String()
+	case bool:
+		return strconv.FormatBool(x)
+	default:
+		return ""
+	}
+}
+
+// col finds a column by exact header, the same in any case, or position ("#3").
+func (t *table) col(name string) (int, error) {
+	n := strings.TrimSpace(name)
+	for i, h := range t.header {
+		if strings.TrimSpace(h) == n {
+			return i, nil
+		}
+	}
+	for i, h := range t.header {
+		if strings.EqualFold(strings.TrimSpace(h), n) {
+			return i, nil
+		}
+	}
+	if strings.HasPrefix(n, "#") {
+		if k, err := strconv.Atoi(n[1:]); err == nil && k >= 1 && k <= len(t.header) {
+			return k - 1, nil
+		}
+	}
+	return -1, fmt.Errorf("no column named %q. The columns are: %s", name, strings.Join(t.header, " | "))
+}
+
+func (t *table) cols(names []string) ([]int, error) {
+	var out []int
+	for _, n := range names {
+		i, err := t.col(n)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, i)
+	}
+	return out, nil
+}
+
+func cell(row []string, i int) string {
+	if i < 0 || i >= len(row) {
+		return ""
+	}
+	return strings.TrimSpace(row[i])
+}
+
+// Import reads a form export. If the same person (same name, ignoring case and spacing) appears
+// more than once, the latest row wins, and the notes say so.
 func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 	raw, err := io.ReadAll(r)
 	if err != nil {
 		return Result{}, err
 	}
-	raw = bytes.TrimPrefix(raw, []byte("\xef\xbb\xbf"))
-	cr := csv.NewReader(bytes.NewReader(raw))
-	cr.LazyQuotes = true
-	cr.FieldsPerRecord = -1
-	rows, err := cr.ReadAll()
+	t, err := readTable(raw)
 	if err != nil {
-		return Result{}, fmt.Errorf("could not read the CSV: %w", err)
+		return Result{}, err
 	}
-	if len(rows) < 2 {
-		return Result{}, fmt.Errorf("the CSV has no rows")
+	if len(ic.Name) == 0 {
+		return Result{}, fmt.Errorf("the import config needs a name column")
 	}
-	col := map[string]int{}
-	for i, h := range rows[0] {
-		col[strings.TrimSpace(h)] = i
+	cName, err := t.cols(ic.Name)
+	if err != nil {
+		return Result{}, err
 	}
-	find := func(name string, required bool) (int, error) {
+	cWith, err := t.cols(ic.With)
+	if err != nil {
+		return Result{}, err
+	}
+	one := func(name string) (int, error) {
 		if name == "" {
 			return -1, nil
 		}
-		i, ok := col[strings.TrimSpace(name)]
-		if !ok {
-			var hs []string
-			for h := range col {
-				hs = append(hs, h)
-			}
-			sort.Strings(hs)
-			return -1, fmt.Errorf("no column named %q. The columns are: %s", name, strings.Join(hs, " | "))
-		}
-		return i, nil
+		return t.col(name)
 	}
-	cName, err := find(ic.Name, true)
-	if err != nil || cName < 0 {
-		if err == nil {
-			err = fmt.Errorf("the import config needs a name column")
-		}
-		return Result{}, err
-	}
-	cBrief, err := find(ic.Brief, false)
+	cBrief, err := one(ic.Brief)
 	if err != nil {
 		return Result{}, err
 	}
-	cRole, err := find(ic.Role, false)
-	if err != nil {
-		return Result{}, err
-	}
-	cWith, err := find(ic.With, false)
+	cRole, err := one(ic.Role)
 	if err != nil {
 		return Result{}, err
 	}
 	cClosed := -1
 	if ic.Closed != nil {
-		if cClosed, err = find(ic.Closed.Column, false); err != nil {
+		if cClosed, err = one(ic.Closed.Column); err != nil {
 			return Result{}, err
 		}
 	}
-	get := func(row []string, i int) string {
-		if i < 0 || i >= len(row) {
-			return ""
-		}
-		return strings.TrimSpace(row[i])
-	}
 
+	var notes []string
+	derived := false
+	if len(briefs) == 0 && cBrief >= 0 {
+		seen := map[string]bool{}
+		for _, row := range t.rows {
+			v := cell(row, cBrief)
+			if v != "" && !seen[norm(v)] {
+				seen[norm(v)] = true
+				briefs = append(briefs, model.Brief{ID: fmt.Sprintf("b%d", len(briefs)+1), Label: v})
+			}
+		}
+		derived = true
+		notes = append(notes, fmt.Sprintf("The config had no briefs, so %d were made from the answers in the theme column. Edit their labels and add `near` lists if you like.", len(briefs)))
+	}
 	byLabel := map[string]string{}
 	for _, b := range briefs {
 		byLabel[norm(b.Label)] = b.ID
+		byLabel[norm(b.ID)] = b.ID
+		for _, a := range b.Aliases {
+			byLabel[norm(a)] = b.ID
+		}
 	}
+	noRole := map[string]bool{}
+	nr := ic.NoRole
+	if nr == nil {
+		nr = []string{"not sure", "no preference", "none", "n/a"}
+	}
+	for _, x := range nr {
+		noRole[norm(x)] = true
+	}
+	delim := ic.RoleDelimiter
+	if delim == "" {
+		delim = ":"
+	}
+
 	type rec struct {
-		name, brief, role, with string
-		closed                  bool
+		name, brief, role string
+		with              []string
+		closed            bool
 	}
 	var order []string
 	latest := map[string]rec{}
-	dupes := 0
-	var notes []string
+	dupes, multi := 0, 0
 	unknown := map[string]int{}
-	for _, row := range rows[1:] {
-		name := tidy(get(row, cName))
+	for _, row := range t.rows {
+		var parts []string
+		for _, c := range cName {
+			if v := cell(row, c); v != "" {
+				parts = append(parts, v)
+			}
+		}
+		name := tidy(strings.Join(parts, " "))
 		if name == "" {
 			continue
 		}
@@ -147,36 +327,67 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 		} else {
 			order = append(order, k)
 		}
-		rc := rec{name: name, with: get(row, cWith)}
-		if b := get(row, cBrief); b != "" {
-			if id, ok := byLabel[norm(b)]; ok {
-				rc.brief = id
-			} else {
+		rc := rec{name: name}
+		for _, c := range cWith {
+			rc.with = append(rc.with, cell(row, c))
+		}
+		if b := cell(row, cBrief); b != "" {
+			// a multi-select answer ("A; B") takes the first part that matches a brief
+			cands := []string{b}
+			if strings.ContainsAny(b, ";|\n") {
+				cands = strings.FieldsFunc(b, func(r rune) bool { return r == ';' || r == '|' || r == '\n' })
+				multi++
+			}
+			for _, c := range cands {
+				if id, ok := byLabel[norm(c)]; ok {
+					rc.brief = id
+					break
+				}
+			}
+			if rc.brief == "" {
 				unknown[b]++
 			}
 		}
-		if ro := get(row, cRole); ro != "" {
-			ro = strings.TrimSpace(strings.SplitN(ro, ":", 2)[0])
-			if !strings.EqualFold(ro, "not sure") {
+		if ro := cell(row, cRole); ro != "" {
+			if delim != "none" {
+				ro = strings.SplitN(ro, delim, 2)[0]
+			}
+			ro = strings.TrimSpace(ro)
+			if !noRole[norm(ro)] {
 				rc.role = ro
 			}
 		}
-		if ic.Closed != nil && cClosed >= 0 && strings.Contains(strings.ToLower(get(row, cClosed)), strings.ToLower(ic.Closed.Contains)) {
-			rc.closed = true
+		if ic.Closed != nil && cClosed >= 0 {
+			v := strings.ToLower(cell(row, cClosed))
+			if (ic.Closed.Contains != "" && strings.Contains(v, strings.ToLower(ic.Closed.Contains))) ||
+				(ic.Closed.Equals != "" && v == strings.ToLower(ic.Closed.Equals)) {
+				rc.closed = true
+			}
 		}
 		latest[k] = rc
 	}
 	if dupes > 0 {
-		notes = append(notes, fmt.Sprintf("%d form rows were a second or later registration by the same name; the latest answers are used.", dupes))
+		notes = append(notes, fmt.Sprintf("%d rows were a second or later registration by the same name; the latest answers are used.", dupes))
 	}
-	for b, n := range unknown {
-		notes = append(notes, fmt.Sprintf("%d people chose %q, which matches no brief label in the config, so they have no brief.", n, b))
+	if multi > 0 {
+		notes = append(notes, fmt.Sprintf("%d people gave more than one theme; the first one that matches a brief is used.", multi))
+	}
+	var us []string
+	for b := range unknown {
+		us = append(us, b)
+	}
+	sort.Strings(us)
+	for _, b := range us {
+		notes = append(notes, fmt.Sprintf("%d people chose %q, which matches no brief label, id or alias in the config, so they have no brief.", unknown[b], b))
 	}
 	prefix := ic.IDPrefix
 	if prefix == "" {
 		prefix = "p"
 	}
 	var res Result
+	if derived {
+		res.Briefs = briefs
+	}
 	idOf := map[string]string{}
 	for i, k := range order {
 		idOf[k] = fmt.Sprintf("%s%d", prefix, i+1)
@@ -184,13 +395,15 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 	for _, k := range order {
 		rc := latest[k]
 		p := model.Person{ID: idOf[k], Name: rc.name, Brief: rc.brief, Role: rc.role, Closed: rc.closed}
-		for _, part := range splitNames(rc.with) {
-			if id, why := match(part, order, idOf); id != "" {
-				if id != p.ID {
-					p.With = append(p.With, id)
+		for _, text := range rc.with {
+			for _, part := range splitNames(text) {
+				if id, why := match(part, order, idOf); id != "" {
+					if id != p.ID && !has(p.With, id) {
+						p.With = append(p.With, id)
+					}
+				} else {
+					notes = append(notes, fmt.Sprintf("%s (%s) named %q: %s", p.Name, p.ID, part, why))
 				}
-			} else {
-				notes = append(notes, fmt.Sprintf("%s (%s) named %q: %s", p.Name, p.ID, part, why))
 			}
 		}
 		res.People = append(res.People, p)
@@ -202,8 +415,7 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 	}
 	for _, p := range res.People {
 		for _, w := range p.With {
-			q := byID[w]
-			if !has(q.With, p.ID) {
+			if q := byID[w]; !has(q.With, p.ID) {
 				q.With = append(q.With, p.ID)
 			}
 		}
@@ -227,12 +439,22 @@ func splitNames(s string) []string {
 	var out []string
 	for _, p := range splitter.Split(s, -1) {
 		p = strings.TrimSpace(p)
-		if p == "" || strings.EqualFold(p, "n/a") || strings.EqualFold(p, "none") || strings.EqualFold(p, "na") {
+		switch strings.ToLower(p) {
+		case "", "n/a", "none", "na", "no", "nil", "-":
 			continue
 		}
 		out = append(out, p)
 	}
 	return out
+}
+
+func words(s string) []string {
+	return strings.Fields(strings.Map(func(r rune) rune {
+		if r == '.' || r == '\'' {
+			return -1
+		}
+		return r
+	}, s))
 }
 
 // match finds the one registrant a typed name means: the same name, or a name whose words all
@@ -243,21 +465,11 @@ func match(typed string, order []string, idOf map[string]string) (id, why string
 	if id, ok := idOf[n]; ok {
 		return id, ""
 	}
-	words := strings.Fields(strings.Map(func(r rune) rune {
-		if r == '.' || r == '\'' {
-			return -1
-		}
-		return r
-	}, n))
+	tw := words(n)
 	var hits []string
 	for _, k := range order {
-		kw := strings.Fields(strings.Map(func(r rune) rune {
-			if r == '.' || r == '\'' {
-				return -1
-			}
-			return r
-		}, k))
-		if len(kw) >= 2 && subset(kw, words) {
+		kw := words(k)
+		if len(kw) >= 2 && subset(kw, tw) {
 			hits = append(hits, k)
 		}
 	}
