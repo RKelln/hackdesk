@@ -13,9 +13,11 @@ The order of work, with what each step is for.
    `overrides.json` or `move` commands from that, and `hackdesk check` confirms nobody was lost or
    doubled. You decide.
 6. **Tell people their team** however you already do (your site, email).
-7. **Check-in day.** Run `hackdesk serve` (several desks) or hand out the encrypted board (one desk).
+7. **Check-in day.** Wipe any test data first (`hackdesk wipe`). Run `hackdesk serve` (several desks) or hand out the encrypted board (one desk).
    At the merge time press "Who should merge?": short teams are suggested to join a neighbour whole.
-   Walk-ins get the team with room and the right theme.
+   Walk-ins get the team with room and the right theme. If one person needs to change teams, press
+   **Move** beside their name.
+   Do not import or plan again once check-in has started: ids would change.
 8. **After.** `hackdesk wipe`, delete the roster and exports.
 
 What you give up by using it: it plans by rules you can read (`docs/DESIGN.md`), not by judgement of

@@ -35,7 +35,9 @@ people.
   merged views, whole-team merge suggestions, walk-in placement, existing-team headcounts.
 - `internal/board`: the offline board (page and engine are embedded).
 - `internal/engine/edit.go`: overrides, `Check`, `Move` (the assistant review loop).
-- `cmd/hackdesk`: `import`, `plan`, `facts`, `check`, `move`, `board`.
+- `internal/names`: forgiving name matching.
+- `internal/server`: the shared event log, staff sign-in, `/api/me`.
+- `cmd/hackdesk`: `import`, `plan`, `facts`, `check`, `move`, `board`, `signs`, `serve`, `wipe`.
 
 ## Roadmap
 
@@ -44,8 +46,8 @@ people.
 2. **Generated merge neighbours with sizes in mind** (done by theme distance now).
 3. **`hackdesk serve`** (built; see `docs/SERVE.md`; a TLS proxy and Docker setup are in `deploy/`): one small server on the organiser's laptop or box. Staff check people in from any
    device on the venue network; desks stay in sync live; a team-builder screen shows team sizes and merges;
-   data in one file with atomic writes and a delete command. Staff passcode. No participant self-lookup
-   by default (name matching is unreliable and it exposes the roster). Needs the venue's agreement before
+   data in an append-only log with a delete command. Staff passphrase. Participants find their own team
+   by typing their name (see decision 6). Needs the venue's agreement before
    a roster is held on a public server; on a local network it needs no one's.
 4. **Agent export and apply**: `export --ids` gives a names-free view for an assistant; `apply` takes
    back a proposed plan and validates it (nobody lost, sizes, closed groups intact) before use.
@@ -67,8 +69,16 @@ people.
    maximum; nothing is ever made smaller than the minimum when a bigger team is possible.
 5. **Names appear only on the person's own screen.** `plan` prints ids unless `--names`. Files that hold
    names are written with mode 0600.
-6. **No self check-in at first.** Staff check people in. Self-lookup invites mis-matches (two Cynthias),
-   exposes the roster to anyone who types a name, and excludes people without a phone.
+6. **Self check-in was added on request** (it began as staff only). A typed name shows only that
+   person's team; anything ambiguous goes to a volunteer; staff see who marked themselves and can untick
+   them; the desk still serves people without a phone. `--no-self` turns it off.
+
+## Moving one person (2026-12-09)
+
+Conflicts on the day need more than whole-team merges. Staff can move one person or walk-in to another
+team or a new one from the board. It is a `move` event in the log; `teams.json` is not rewritten. A
+device names a new team (`x_` and a random string) so it works while offline; at most 30. New teams are
+numbered after the planned ones. The planner still never splits a group; a person can, after a warning.
 
 ## Open questions
 

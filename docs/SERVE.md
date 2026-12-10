@@ -54,7 +54,7 @@ accident.
   settings (`/api/board`), then every 3 seconds sends what this device changed and takes back the shared
   state (`/api/events`, `/api/state`).
 - State is an append-only log in `--data` (`state.jsonl`, folder 0700, file 0600): arrive, unarrive,
-  walk-in, merge, unmerge. A restart replays it. A tick that is already there is not an error and is
+  self-arrive, walk-in, move, merge, unmerge. A restart replays it. A tick that is already there is not an error and is
   not logged, so a desk cannot tell "already here" from "now here". Walk-ins carry a device-chosen
   key so a retry is not a second person; the server assigns their ids.
 - Offline works: a device keeps its own list of changes not yet sent, shows "No connection", and sends

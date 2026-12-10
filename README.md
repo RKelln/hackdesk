@@ -4,9 +4,9 @@ Software for people who run a community hackathon: read the registration form, f
 and handle the people who do not show up. It is made for events where most people are beginners, many
 are not confident with computers, and the room is a public library or community centre.
 
-**Status:** v0.0.x, early. Import, team planning and an offline check-in board work and are tested on
-invented data. A live multi-desk check-in server, venue-made teams and an AI-agent export are planned
-(see `docs/DESIGN.md`). It was first used for a library hackathon.
+**Status:** v0.0.x, early. Import, team planning, the offline check-in board and the multi-desk
+check-in server work and are tested on invented data. It has not yet run a live event. Venue-made teams
+on the board are not done (see `docs/DESIGN.md`).
 
 ## What it does
 
@@ -17,7 +17,9 @@ hackdesk facts                        # the roster without names, for an assista
 hackdesk check                        # nobody lost or doubled; sizes; seats free for walk-ins
 hackdesk move --to t2 p5 p7           # a small change to a finished plan
 hackdesk board [--encrypt]            # teams -> board.html: an offline check-in board; --encrypt locks the names
+hackdesk signs [--spare 2]            # printable table sheets: "Team N" and the theme, no names
 hackdesk serve                        # the same board for several desks, in sync (docs/SERVE.md, deploy/)
+hackdesk wipe                         # delete the check-in log afterwards
 ```
 
 Team sizes are settings: `teamMin` (default 3), `teamIdeal` (5), `teamMax` (6), and `walkInReserve`
@@ -39,11 +41,20 @@ position; names across several columns; theme aliases. Or write `roster.json` yo
   get whole-team merge suggestions at the merge time (nobody is split), place walk-ins, combine several
   desks by copy and paste, print the lists. It works with no network.
 
+- **Server** (`serve`) has two pages. `/staff` is the board, behind one shared passphrase: ticks,
+  walk-ins, merges, and moving one person to another team or a new one. `/` is for participants: they
+  type their name, see their own team, and are marked as here.
+
 ## Privacy
 
 `roster.json` and `board.html` hold real names. Keep them in a private folder and out of git. hackdesk
-makes no network requests. `hackdesk plan` shows ids, not names, unless you pass `--names`, so its output
+sends nothing anywhere on its own; `serve` answers the browsers that reach it, and nothing else. `hackdesk plan` shows ids, not names, unless you pass `--names`, so its output
 is safe to give to an AI assistant that is helping you tune the settings.
+
+## With an AI agent
+
+`skills/hackdesk/SKILL.md` tells a coding agent how to help run an event without reading names it does
+not need. `AGENTS.md` is for agents changing the code.
 
 ## Build and test
 
