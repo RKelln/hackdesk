@@ -21,6 +21,14 @@ The order of work, with what each step is for.
 What you give up by using it: it plans by rules you can read (`docs/DESIGN.md`), not by judgement of
 people. Look at the plan before you send it.
 
+## Self-service
+
+With `hackdesk serve`, tell people the site address. On their phone they type their name and see their
+team number, and they are marked as arrived. If teams change, tell them to look again. Staff keep the
+desk for people who are not on the list, who get a team from the board's walk-in step. Names are matched
+forgivingly (accents, punctuation and word order do not matter); if two people share a name, the page
+sends them to a volunteer.
+
 ## Team numbers and tables
 
 Every team gets a number, including groups who arrived together. Print the table signs

@@ -131,3 +131,21 @@ func TestSignsCarryNumbersAndThemesButNoNames(t *testing.T) {
 		t.Fatal("a sign holds no people")
 	}
 }
+
+func TestMePageHoldsNoDataAndOnlyTalksToItself(t *testing.T) {
+	h := BuildMe(model.Config{Title: "Day <b> __x__"})
+	for _, bad := range []string{"Fakelee", `"roster"`, "__TITLE__", "__CSPHASH__", "innerHTML", "eval(", "<b>", "unsafe-eval"} {
+		if strings.Contains(h, bad) {
+			t.Errorf("found %q", bad)
+		}
+	}
+	if !strings.Contains(h, "connect-src 'self'") || !strings.Contains(h, "/api/me") {
+		t.Fatal("policy or endpoint missing")
+	}
+	i := strings.Index(h, "<script>") + len("<script>")
+	j := i + strings.Index(h[i:], "</script>")
+	sum := sha256.Sum256([]byte(h[i:j]))
+	if !strings.Contains(h, "script-src 'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'") {
+		t.Fatal("the policy does not name the script")
+	}
+}

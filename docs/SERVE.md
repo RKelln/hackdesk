@@ -12,6 +12,33 @@ Put a TLS proxy in front (Caddy is in `deploy/`). The cookie is `Secure`, so pla
 `--dev` on the same machine. The staff passphrase comes from `HACKDESK_STAFF_PASSPHRASE`, from
 `--passphrase-file`, or is made and shown once.
 
+## Two pages
+
+- **`/` is for participants.** They type their full name and see their own team ("Team 3", the theme),
+  and they are marked as here. Teams can change during the day: they look again. No sign-in.
+- **`/staff` is for the desks and team builders.** Shared passphrase, the board, walk-ins, merges. A
+  person who checked in on their phone shows as "checked in on their phone" and the count says how many.
+  Staff can untick them, so a friend checking someone in who is not here is undone in one click.
+- `--no-self` (or `HACKDESK_SELF=0`) turns the participant page off; then `/` is the staff page.
+
+### Name matching
+
+Typing is forgiving: capitals, accents, spaces, hyphens, apostrophes, dots and word order do not matter
+("Zoë O'Brien-Lee", "zoe obrien lee" and "Lee, Zoe" are the same). A middle name left out or added is
+accepted when two or more words agree. If more than one person fits (two people called Ann Lee), or
+nobody does, the page gives the same answer: "we cannot tell who that is; ask a volunteer". It never
+guesses between people, and a walk-in who is not on the list is sent to the desk. A person listed as
+"Ann Lee (2)" is found by typing that.
+
+### What the participant page gives away
+
+Only the typed person's own team label and theme, never another person's name. To limit guessing: the
+site is limited to the venue's address at Caddy (`ALLOWED_IPS`), at most 30 lookups a second for the
+whole server, a wait before every answer, one answer for "nobody" and "more than one", a 200-byte
+limit on what is typed, and no search-as-you-type. Anyone on the venue wifi who knows a registered name
+can see that person's team number. That is accepted (names only, no emails, and the team number is
+printed on a table sign).
+
 ## How it works
 
 - The page you get before signing in holds no roster. After sign-in it fetches the roster, teams and

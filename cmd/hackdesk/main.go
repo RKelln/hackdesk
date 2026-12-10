@@ -483,6 +483,7 @@ func cmdServe(args []string) error {
 	passFile := fs.String("passphrase-file", "", "file holding the staff passphrase (or set HACKDESK_STAFF_PASSPHRASE); one is made and shown once if neither is given")
 	expire := fs.Duration("expire", 0, "wipe the data this long after the event log began, e.g. 72h (0: never)")
 	dev := fs.Bool("dev", false, "local testing over plain http: no Secure cookie")
+	noSelf := fs.Bool("no-self", false, "turn off the page where people find their own team (also HACKDESK_SELF=0)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -539,9 +540,20 @@ func cmdServe(args []string) error {
 			hs = append(hs, h)
 		}
 	}
-	srv := server.New(st, server.Options{Page: board.BuildServer(ev.Config), Payload: payload, Passphrase: pass, Hosts: hs, Dev: *dev})
+	opts := server.Options{Page: board.BuildServer(ev.Config), Payload: payload, Passphrase: pass, Hosts: hs, Dev: *dev}
+	self := !*noSelf && os.Getenv("HACKDESK_SELF") != "0"
+	if self {
+		opts.Directory = server.NewDirectory(people, ts)
+		opts.MePage = board.BuildMe(ev.Config)
+	}
+	srv := server.New(st, opts)
 	hsrv := &http.Server{Addr: *listen, Handler: srv.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 15 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	fmt.Printf("hackdesk serving %d people, %d teams on %s (hosts: %s).\n", len(people), len(ts), *listen, strings.Join(append([]string{}, orDefault(hs)...), ", "))
+	if self {
+		fmt.Println("People find their own team at /  (they type their name; it shows only their own team and marks them here). Staff sign in at /staff.")
+	} else {
+		fmt.Println("Self-service is off. Staff sign in at / (or /staff).")
+	}
 	if generated {
 		fmt.Printf("\nStaff passphrase (shown once; give it to the desks by a different route):\n\n    %s\n\n", pass)
 	}

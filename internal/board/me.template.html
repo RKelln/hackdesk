@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src '__CSPHASH__'; style-src 'unsafe-inline'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+<title>__TITLE__: find your team</title>
+<style>
+  :root { --ink:#1b1b1b; --bg:#fafaf7; --line:#c9c9c0; --ok:#1d6b3a; --okbg:#e8f4ec; }
+  * { box-sizing: border-box; }
+  body { font: 20px/1.45 system-ui, sans-serif; color: var(--ink); background: var(--bg); margin: 0; padding: 20px; max-width: 34em; margin-inline: auto; }
+  h1 { font-size: 1.5em; margin: .3em 0; }
+  label { display: block; margin-top: 1em; font-weight: 600; }
+  input { font: inherit; width: 100%; padding: 12px; margin: 6px 0 12px; border: 2px solid var(--line); border-radius: 8px; }
+  button { font: inherit; padding: 12px 20px; border-radius: 8px; border: 2px solid var(--ink); background: var(--ink); color: #fff; cursor: pointer; }
+  #out { margin-top: 1em; min-height: 3em; }
+  .found { background: var(--okbg); border: 2px solid var(--ok); border-radius: 10px; padding: 14px 18px; }
+  .big { font-size: 3.2em; font-weight: 800; line-height: 1.1; }
+  .note { color: #555; font-size: .85em; margin-top: 1.5em; }
+</style>
+</head>
+<body>
+<h1>__TITLE__</h1>
+<p>Type your full name, the way you signed up, to see which team you are on.</p>
+<label for="n">Your name</label>
+<input id="n" type="text" autocomplete="name" autocapitalize="words" spellcheck="false" maxlength="200">
+<button id="go">Find my team</button>
+<div id="out" aria-live="polite"></div>
+<p class="note">Teams can change during the day. If a volunteer says teams were adjusted, look again. This page shows only your own team.</p>
+<script>
+const $ = id => document.getElementById(id);
+const say = (cls, parts) => {
+  const out = $('out'); out.textContent = ''; out.className = cls;
+  for (const [tag, cls2, text] of parts) { const e = document.createElement(tag); if (cls2) e.className = cls2; e.textContent = text; out.append(e); }
+};
+async function find() {
+  const name = $('n').value.trim();
+  if (!name) { $('n').focus(); return; }
+  say('', [['p', '', 'Looking...']]);
+  try {
+    const r = await fetch('/api/me', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }) });
+    if (r.status === 429) { say('', [['p', '', 'A lot of people are looking right now. Wait a few seconds and try again.']]); return; }
+    if (!r.ok) throw new Error('bad');
+    const a = await r.json();
+    if (a.status === 'found') {
+      say('found', [['div', '', 'Hello ' + a.name + '. You are'], ['div', 'big', a.team], ['div', '', a.brief || ''], ['p', '', 'Find the table with that number. You are marked as here.']]);
+    } else {
+      say('', [['p', '', 'We cannot tell who that is. Try your full name, the way you signed up.'], ['p', '', 'If that does not work, or you did not sign up, ask a volunteer at the desk.']]);
+    }
+  } catch (e) {
+    say('', [['p', '', 'Could not reach the site. Check that you are on the library wifi, then try again.']]);
+  }
+}
+$('go').onclick = find;
+$('n').onkeydown = e => { if (e.key === 'Enter') find(); };
+</script>
+</body>
+</html>

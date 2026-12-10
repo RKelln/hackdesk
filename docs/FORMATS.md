@@ -52,6 +52,10 @@ person's name. A teammate typed with a name that two people share is not guessed
 for you to set by hand. In `roster.json`, ids are what matter: names may repeat, but make them different
 enough that a desk can tell the people apart.
 
+Names are matched forgivingly everywhere (teammates typed on the form, and people finding their own
+team): capitals, accents, spaces, hyphens, apostrophes, dots and word order are ignored, and a middle
+name may be missing or added. Two people who fit one typed name are never guessed between.
+
 Walk-ins (people not on the roster) are always new people, even with the same name as someone registered
 or as another walk-in. The check-in board offers a registered person with the same name first ("that is
 them: check in") so nobody is counted twice by accident.

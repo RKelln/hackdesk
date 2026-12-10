@@ -18,7 +18,7 @@ try:
     with sync_playwright() as pw:
         b = pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH")); pg = b.new_page()
         pg.on("pageerror", lambda e: errs.append(str(e)))
-        pg.goto("http://127.0.0.1:" + PORT + "/")
+        pg.goto("http://127.0.0.1:" + PORT + "/staff")
         pg.fill("#pass", PW); pg.click("#unlock"); pg.wait_for_selector("#lock", state="hidden")
         names = json.load(open(CFG + "/roster.json"))
         # check a person in by search: a big team number appears

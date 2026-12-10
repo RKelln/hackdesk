@@ -16,7 +16,10 @@ import (
 
 // Options configure the HTTP front.
 type Options struct {
-	Page        string        // the sign-in page (board.BuildServer)
+	Page        string        // the staff sign-in page (board.BuildServer), at /staff (and at / when there is no Directory)
+	MePage      string        // the page where a person finds their own team, at /
+	Directory   *Directory    // nil turns self-service off
+	LookupDelay time.Duration // wait before every self-service answer; default 150ms
 	Payload     []byte        // roster, teams, settings: sent only to a signed-in session
 	Passphrase  string        // the one shared staff passphrase
 	Hosts       []string      // Host header names accepted (without port); empty means localhost only
@@ -34,12 +37,17 @@ type Server struct {
 	sessions map[string]time.Time
 	failSec  time.Time
 	failN    int
+	lookSec  time.Time
+	lookN    int
 }
 
 // New makes the handler.
 func New(st *Store, o Options) *Server {
 	if o.SessionLife == 0 {
 		o.SessionLife = 12 * time.Hour
+	}
+	if o.LookupDelay == 0 {
+		o.LookupDelay = 150 * time.Millisecond
 	}
 	if o.FailDelay == 0 {
 		o.FailDelay = time.Second
@@ -61,6 +69,8 @@ func (s *Server) cookieName() string {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.page)
+	mux.HandleFunc("/staff", s.staffPage)
+	mux.HandleFunc("/api/me", s.me)
 	mux.HandleFunc("/api/login", s.login)
 	mux.HandleFunc("/api/logout", s.guard(s.logout))
 	mux.HandleFunc("/api/board", s.guard(s.board))
@@ -116,13 +126,31 @@ func (s *Server) outer(next http.Handler) http.Handler {
 	})
 }
 
+func (s *Server) html(w http.ResponseWriter, page string) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write([]byte(page))
+}
+
+// page is "/": the page for participants, or the staff page when self-service is off.
 func (s *Server) page(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" || r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	_, _ = w.Write([]byte(s.o.Page))
+	if s.o.Directory != nil && s.o.MePage != "" {
+		s.html(w, s.o.MePage)
+		return
+	}
+	s.html(w, s.o.Page)
+}
+
+// staffPage is "/staff": the sign-in and board for staff.
+func (s *Server) staffPage(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.NotFound(w, r)
+		return
+	}
+	s.html(w, s.o.Page)
 }
 
 func newToken() string {

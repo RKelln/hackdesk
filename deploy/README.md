@@ -9,7 +9,8 @@ You need a machine with Docker and a name that points at it (a small VM from any
    The container runs as an unprivileged user and must be able to read the three files:
    `chmod 644 config/*`. Keep this folder on a machine only you use, and out of any synced or backed-up
    folder; `hackdesk import/plan` also leave `.bak` copies of earlier versions, delete those too.
-3. `docker compose up -d`. Caddy gets the certificate by itself. Open the address and sign in.
+3. `docker compose up -d`. Caddy gets the certificate by itself. Participants use the plain address
+   (they type their name to see their team); staff sign in at `/staff`.
 4. Give the passphrase to the desks by a different route than the link (spoken, or a card).
    Before the event, test `ALLOWED_IPS` from a device on the venue's wifi: with Docker and IPv6 a
    client can appear as the bridge address and be refused.

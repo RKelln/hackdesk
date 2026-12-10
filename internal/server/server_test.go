@@ -1,6 +1,8 @@
 package server
 
 import (
+	"encoding/json"
+	"github.com/RKelln/hackdesk/internal/model"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -209,5 +211,117 @@ func TestProductionCookieNeedsTLSProxyPrefix(t *testing.T) {
 	}
 	if h := r.Header.Get("Set-Cookie"); !strings.HasPrefix(h, "__Host-hd=") || !strings.Contains(h, "Secure") || !strings.Contains(h, "Path=/") || strings.Contains(h, "Domain") {
 		t.Fatalf("cookie header %q", h)
+	}
+}
+
+func meRig(t *testing.T) (*httptest.Server, *Store) {
+	t.Helper()
+	st := open(t, t.TempDir(), 0)
+	people := []model.Person{{ID: "p1", Name: "Zoë O'Brien-Lee"}, {ID: "p2", Name: "Ann Lee"}, {ID: "p3", Name: "Ann Lee (2)"}}
+	teams := []model.Team{{ID: "t1", Label: "Team 1", Brief: "Privacy", Members: []string{"p1", "p2"}}, {ID: "t2", Label: "Team 2", Brief: "Access", Members: []string{"p3"}}, {ID: "t3", Label: "Team 3", Members: nil}}
+	srv := New(st, Options{Page: "<html>staff</html>", MePage: "<html>me</html>", Directory: NewDirectory(people, teams), Passphrase: "correct-horse", Hosts: []string{"example.test"}, Dev: true, LookupDelay: time.Millisecond})
+	ts := httptest.NewServer(srv.Handler())
+	t.Cleanup(ts.Close)
+	return ts, st
+}
+
+func ask(t *testing.T, ts *httptest.Server, name string) (int, string) {
+	t.Helper()
+	b, _ := json.Marshal(map[string]string{"name": name})
+	r, body := do(t, ts.Client(), "POST", ts.URL+"/api/me", "example.test", "http://example.test", "application/json", string(b), "")
+	return r.StatusCode, body
+}
+
+func TestSelfServiceFindsYourTeamWithNoSignIn(t *testing.T) {
+	ts, st := meRig(t)
+	for _, typed := range []string{"Zoë O'Brien-Lee", "zoe obrien lee", "LEE, ZOE OBRIEN", "Zoe O’Brien – Lee"} {
+		code, body := ask(t, ts, typed)
+		if code != 200 || !strings.Contains(body, `"team":"Team 1"`) || !strings.Contains(body, `"brief":"Privacy"`) || !strings.Contains(body, "Zoë O'Brien-Lee") {
+			t.Errorf("%q: %d %s", typed, code, body)
+		}
+	}
+	snap := st.Snapshot()
+	if !snap.Arrived["p1"] || !snap.Self["p1"] || snap.Seq != 1 { // marked here once, however many looks
+		t.Fatalf("%+v", snap)
+	}
+	if _, body := ask(t, ts, "ann lee 2"); !strings.Contains(body, "Team 2") {
+		t.Fatalf("a listed suffix should pick that person: %s", body)
+	}
+}
+
+func TestSelfServiceNeverGuessesAndGivesOneAnswerForNobodyAndEveryone(t *testing.T) {
+	ts, st := meRig(t)
+	c1, b1 := ask(t, ts, "Ann Lee")     // two people have this name
+	c2, b2 := ask(t, ts, "Nobody Here") // nobody does
+	_, b3 := ask(t, ts, "Ann")          // too little to go on
+	if c1 != 200 || b1 != b2 || b2 != b3 || c2 != 200 || !strings.Contains(b1, `"status":"ask"`) || strings.Contains(b1, "Team") {
+		t.Fatalf("%q %q %q", b1, b2, b3)
+	}
+	if snap := st.Snapshot(); len(snap.Arrived) != 0 {
+		t.Fatalf("an unclear name marked someone here: %+v", snap)
+	}
+}
+
+func TestSelfServiceFollowsMergesAndNamesOnlyTheirOwnTeam(t *testing.T) {
+	ts, st := meRig(t)
+	st.Apply([]Event{{Type: "merge", ID: "t1", Team: "t3"}})
+	_, body := ask(t, ts, "Zoe OBrien Lee")
+	if !strings.Contains(body, `"team":"Team 3"`) || strings.Contains(body, "Ann") || strings.Contains(body, "p2") {
+		t.Fatalf("%s", body)
+	}
+}
+
+func TestSelfServiceLimitsAndChecksLikeTheRest(t *testing.T) {
+	ts, _ := meRig(t)
+	limited := 0
+	time.Sleep(time.Until(time.Now().Truncate(time.Second).Add(time.Second + 5*time.Millisecond))) // start of a fresh second
+	for i := 0; i < 60; i++ {
+		if c, _ := ask(t, ts, "nobody"); c == 429 {
+			limited++
+		}
+	}
+	if limited < 25 {
+		t.Fatalf("only %d of 60 were limited", limited)
+	}
+	for _, c := range []struct {
+		name, host, origin, ctype, body string
+		want                            int
+	}{
+		{"no origin", "example.test", "", "application/json", `{"name":"x"}`, 403},
+		{"other origin", "example.test", "http://evil.test", "application/json", `{"name":"x"}`, 403},
+		{"wrong host", "evil.test", "http://evil.test", "application/json", `{"name":"x"}`, 421},
+		{"not json", "example.test", "http://example.test", "text/plain", `{"name":"x"}`, 415},
+	} {
+		time.Sleep(1100 * time.Millisecond) // a fresh second for the limiter
+		if r, _ := do(t, ts.Client(), "POST", ts.URL+"/api/me", c.host, c.origin, c.ctype, c.body, ""); r.StatusCode != c.want {
+			t.Errorf("%s: %d want %d", c.name, r.StatusCode, c.want)
+		}
+	}
+	time.Sleep(1100 * time.Millisecond)
+	for _, body := range []string{`not json`, `{"name":"x","extra":1}`, `{"name":"` + strings.Repeat("a", 300) + `"}`, `[]`} {
+		if r, _ := do(t, ts.Client(), "POST", ts.URL+"/api/me", "example.test", "http://example.test", "application/json", body, ""); r.StatusCode != 400 {
+			t.Errorf("%.30q: %d", body, r.StatusCode)
+		}
+	}
+	if r, _ := do(t, ts.Client(), "GET", ts.URL+"/api/me", "example.test", "", "", "", ""); r.StatusCode != 405 {
+		t.Errorf("GET: %d", r.StatusCode)
+	}
+}
+
+func TestPagesAndSelfServiceSwitch(t *testing.T) {
+	ts, _ := meRig(t)
+	if _, b := do(t, ts.Client(), "GET", ts.URL+"/", "example.test", "", "", "", ""); !strings.Contains(b, "me") || strings.Contains(b, "staff") {
+		t.Fatalf("/ should be the participant page: %q", b)
+	}
+	if _, b := do(t, ts.Client(), "GET", ts.URL+"/staff", "example.test", "", "", "", ""); !strings.Contains(b, "staff") {
+		t.Fatalf("/staff: %q", b)
+	}
+	// with self-service off, / is the staff page and the endpoint does not exist
+	off, _ := rig(t)
+	if _, b := do(t, off.Client(), "GET", off.URL+"/", "example.test", "", "", "", ""); !strings.Contains(b, "login") {
+		t.Fatalf("%q", b)
+	}
+	if r, _ := do(t, off.Client(), "POST", off.URL+"/api/me", "example.test", "http://example.test", "application/json", `{"name":"x"}`, ""); r.StatusCode != 404 {
+		t.Fatalf("self-service off: %d", r.StatusCode)
 	}
 }

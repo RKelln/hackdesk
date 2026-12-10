@@ -23,7 +23,7 @@ const (
 	maxLineBytes = 1 << 20
 )
 
-// Event is one change. Types: arrive, unarrive, walkin, merge, unmerge.
+// Event is one change. Types: arrive, unarrive, selfarrive (the person did it themselves), walkin, merge, unmerge.
 type Event struct {
 	Type  string `json:"type"`
 	ID    string `json:"id,omitempty"`    // person id (arrive, unarrive) or the team that was merged away (merge, unmerge)
@@ -54,6 +54,9 @@ type State struct {
 	Arrived map[string]bool   `json:"arrived"`
 	Walkins []Walkin          `json:"walkins"`
 	Merged  map[string]string `json:"merged"`
+	// Self marks people who checked themselves in on their phone, so staff can tell them from desk
+	// check-ins. It is information only: they count as here.
+	Self map[string]bool `json:"self"`
 }
 
 // Store holds the state and its log.
@@ -120,7 +123,7 @@ func Open(dir string, personIDs, teamIDs []string, expire time.Duration) (*Store
 }
 
 func (s *Store) reset() {
-	s.st = State{Arrived: map[string]bool{}, Walkins: []Walkin{}, Merged: map[string]string{}}
+	s.st = State{Arrived: map[string]bool{}, Walkins: []Walkin{}, Merged: map[string]string{}, Self: map[string]bool{}}
 }
 
 // replay rebuilds the state. Lines that do not parse (a cut last line, junk) and events that no
@@ -164,7 +167,10 @@ func (s *Store) Snapshot() State {
 }
 
 func (s *Store) copy() State {
-	c := State{Seq: s.st.Seq, Arrived: map[string]bool{}, Walkins: append([]Walkin{}, s.st.Walkins...), Merged: map[string]string{}}
+	c := State{Seq: s.st.Seq, Arrived: map[string]bool{}, Walkins: append([]Walkin{}, s.st.Walkins...), Merged: map[string]string{}, Self: map[string]bool{}}
+	for k, v := range s.st.Self {
+		c.Self[k] = v
+	}
 	for k, v := range s.st.Arrived {
 		c.Arrived[k] = v
 	}
@@ -273,7 +279,17 @@ func (s *Store) apply(e Event, live bool) (bool, error) {
 			s.st.Arrived[e.ID] = true
 		} else {
 			delete(s.st.Arrived, e.ID)
+			delete(s.st.Self, e.ID)
 		}
+	case "selfarrive":
+		if !s.people[e.ID] {
+			return false, fmt.Errorf("unknown person")
+		}
+		if s.st.Arrived[e.ID] {
+			return false, nil
+		}
+		s.st.Arrived[e.ID] = true
+		s.st.Self[e.ID] = true
 	case "walkin":
 		name := cleanName(e.Name)
 		if name == "" || !s.teams[e.Team] || !validKey(e.Key) {

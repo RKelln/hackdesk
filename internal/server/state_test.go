@@ -187,3 +187,27 @@ func TestWalkinsWithTheSameNameAreSeparatePeople(t *testing.T) {
 		t.Fatalf("%d %+v", rej, st.Walkins)
 	}
 }
+
+func TestSelfArriveIsMarkedAndUndoable(t *testing.T) {
+	s := open(t, t.TempDir(), 0)
+	st, _, _ := s.Apply([]Event{{Type: "selfarrive", ID: "p1"}, {Type: "selfarrive", ID: "p1"}, {Type: "selfarrive", ID: "ghost"}})
+	if !st.Arrived["p1"] || !st.Self["p1"] || st.Seq != 1 {
+		t.Fatalf("%+v", st)
+	}
+	// a person staff already ticked is not marked as self-checked
+	s.Apply([]Event{{Type: "arrive", ID: "p2"}, {Type: "selfarrive", ID: "p2"}})
+	if st := s.Snapshot(); st.Self["p2"] {
+		t.Fatalf("%+v", st)
+	}
+	st, _, _ = s.Apply([]Event{{Type: "unarrive", ID: "p1"}})
+	if st.Arrived["p1"] || st.Self["p1"] {
+		t.Fatalf("%+v", st)
+	}
+	dir := t.TempDir()
+	r := open(t, dir, 0)
+	r.Apply([]Event{{Type: "selfarrive", ID: "p3"}})
+	r.Close()
+	if got := open(t, dir, 0).Snapshot(); !got.Self["p3"] {
+		t.Fatalf("replay lost the self flag: %+v", got)
+	}
+}

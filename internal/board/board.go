@@ -22,6 +22,9 @@ import (
 //go:embed board.template.html
 var tmpl string
 
+//go:embed me.template.html
+var meTmpl string
+
 //go:embed engine.mjs
 var engine string
 
@@ -171,4 +174,15 @@ func seal(plain []byte, pass string) ([]byte, error) {
 	}
 	b := base64.StdEncoding.EncodeToString
 	return json.Marshal(map[string]any{"enc": 1, "iter": PBKDF2Iterations, "salt": b(salt), "iv": b(iv), "ct": b(gcm.Seal(nil, iv, plain, nil))})
+}
+
+// BuildMe returns the page where a person types their name to find their own team. It holds no data:
+// it asks the server, and its policy allows requests to its own origin only.
+func BuildMe(cfg model.Config) string {
+	clean := strings.NewReplacer("<", "", ">", "", "&", "", `"`, "", "__", "")
+	out := strings.ReplaceAll(meTmpl, "__TITLE__", clean.Replace(cfg.Title))
+	start := strings.Index(out, "<script>\n") + len("<script>")
+	end := start + strings.Index(out[start:], "</script>")
+	h := sha256.Sum256([]byte(out[start:end]))
+	return strings.Replace(out, "__CSPHASH__", "sha256-"+base64.StdEncoding.EncodeToString(h[:]), 1)
 }

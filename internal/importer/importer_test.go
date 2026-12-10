@@ -210,7 +210,7 @@ func TestSeparateMakesDifferentPeopleAndNeverGuessesATeammate(t *testing.T) {
 		t.Fatalf("guessed a teammate: %+v", r.People[2])
 	}
 	notes := strings.Join(r.Notes, "\n")
-	if !strings.Contains(notes, "2 people have that name") || !strings.Contains(notes, "told apart") {
+	if !strings.Contains(notes, "2 people fit that name") || !strings.Contains(notes, "told apart") {
 		t.Fatalf("notes: %s", notes)
 	}
 	if len(r.People[3].With) != 1 || r.People[3].With[0] != r.People[1].ID { // typed as listed
@@ -228,5 +228,16 @@ func TestSeparateUsesTheDisambiguateColumn(t *testing.T) {
 	r = run(t, "Name,Where\nAnn Lee,North\nAnn Lee,North\n", Config{Name: Cols{"Name"}, Duplicates: "separate", Disambiguate: "Where"}, nil)
 	if r.People[0].Name != "Ann Lee" || r.People[1].Name != "Ann Lee (2)" {
 		t.Fatalf("%+v", r.People)
+	}
+}
+
+func TestTeammateNamesIgnoreAccentsPunctuationAndOrder(t *testing.T) {
+	in := "Name,Friends\nZoë O'Brien-Lee,\nBo Fakeson,\"lee, zoe obrien\"\nCy Fakely,Jean Luc Picard\nJean-Luc Picard,\n"
+	r := run(t, in, Config{Name: Cols{"Name"}, With: Cols{"Friends"}}, nil)
+	if len(r.People[1].With) != 1 || r.People[1].With[0] != r.People[0].ID {
+		t.Fatalf("%+v", r.People[1])
+	}
+	if len(r.People[2].With) != 1 || r.People[2].With[0] != r.People[3].ID {
+		t.Fatalf("%+v", r.People[2])
 	}
 }

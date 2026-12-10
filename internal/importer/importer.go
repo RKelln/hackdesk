@@ -11,6 +11,7 @@ import (
 	"encoding/csv"
 	"encoding/json"
 	"fmt"
+	"github.com/RKelln/hackdesk/internal/names"
 	"io"
 	"regexp"
 	"sort"
@@ -473,17 +474,16 @@ func Import(r io.Reader, ic Config, briefs []model.Brief) (Result, error) {
 		res.Briefs = briefs
 	}
 	idOf := map[string]string{}
-	ix := &index{byDisplay: map[string]string{}, byBase: map[string][]string{}, baseWords: map[string][]string{}, display: map[string]string{}}
+	ix := &index{display: map[string]string{}}
+	var listed []string
 	for i, k := range order {
 		id := fmt.Sprintf("%s%d", prefix, i+1)
 		idOf[k] = id
-		r := latest[k]
-		ix.byDisplay[norm(r.name)] = id
-		ix.byBase[r.base] = append(ix.byBase[r.base], id)
-		ix.baseWords[id] = words(r.base)
-		ix.display[id] = r.name
+		ix.display[id] = latest[k].name
 		ix.ids = append(ix.ids, id)
+		listed = append(listed, latest[k].name)
 	}
+	ix.nx = names.NewIndex(ix.ids, listed)
 	for _, k := range order {
 		rc := latest[k]
 		p := model.Person{ID: idOf[k], Name: rc.name, Brief: rc.brief, Role: rc.role, Closed: rc.closed}
@@ -550,41 +550,21 @@ func words(s string) []string {
 }
 
 type index struct {
-	ids       []string
-	byDisplay map[string]string   // the name as listed (with any suffix) -> id
-	byBase    map[string][]string // the name as registered -> ids (more than one when shared)
-	baseWords map[string][]string
-	display   map[string]string
+	nx      *names.Index
+	ids     []string
+	display map[string]string
 }
 
-// match finds the one registrant a typed name means: the same name, or a name whose words all appear
-// in the typed one ("Tim Bowen Nie" for "Tim Nie"), as long as only one person fits and at least two
-// words agree. A name that more than one person has is never guessed. Anything else is reported for a
-// person to fix.
+// match finds the one registrant a typed name means, ignoring capitals, accents, punctuation and word
+// order, and allowing a middle name to be left out or added (see package names). A name that more than
+// one person has is never guessed. Anything else is reported for a person to fix.
 func (ix *index) match(typed string) (id, why string) {
-	n := norm(typed)
-	if l := ix.byBase[n]; len(l) > 1 {
-		return "", fmt.Sprintf("%d people have that name; type it as listed (for example %q), or set `with` by hand", len(l), ix.display[l[1]])
-	}
-	if id, ok := ix.byDisplay[n]; ok {
-		return id, ""
-	}
-	if l := ix.byBase[n]; len(l) == 1 {
-		return l[0], ""
-	}
-	tw := words(n)
-	var hits []string
-	for _, id := range ix.ids {
-		kw := ix.baseWords[id]
-		if len(kw) >= 2 && subset(kw, tw) {
-			hits = append(hits, id)
-		}
-	}
-	if len(hits) == 1 {
+	hits := ix.nx.Find(typed)
+	switch {
+	case len(hits) == 1:
 		return hits[0], ""
-	}
-	if len(hits) > 1 {
-		return "", "fits more than one registrant; set `with` by hand"
+	case len(hits) > 1:
+		return "", fmt.Sprintf("%d people fit that name; type it as listed (for example %q), or set `with` by hand", len(hits), ix.display[hits[len(hits)-1]])
 	}
 	return "", "matches nobody registered (a different spelling, or not registered); set `with` by hand if they are"
 }

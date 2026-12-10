@@ -22,7 +22,7 @@ def desk(b):
     ctx = b.new_context(); pg = ctx.new_page()
     pg.on("pageerror", lambda e: errs.append(str(e)))
     pg.on("console", lambda m: errs.append(m.text) if m.type == "error" and "401" not in m.text and "Failed to load resource" not in m.text else None)
-    pg.goto(url)
+    pg.goto(url + "/staff")
     assert pg.is_visible("#lock") and "Fakelee" not in pg.content()
     pg.fill("#pass", "wrong-wrong-wrong"); pg.click("#unlock")
     pg.locator("#lockmsg", has_text="did not open").wait_for()
