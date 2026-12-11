@@ -61,6 +61,7 @@
     .tag { font-size: 14px; }
   }
   @media (min-width: 1500px) { body { padding: 24px 40px; } }
+  h2 button.wk { min-height: 32px; padding: 2px 10px; font-size: 15px; margin-left: 6px; vertical-align: middle; }
   label.m button.mv { min-height: 36px; padding: 2px 12px; font-size: 16px; flex: none; }
   .sheet { position: fixed; left: 0; right: 0; bottom: 0; max-height: 75vh; overflow: auto; background: #fff; border-top: 3px solid var(--ink); box-shadow: 0 -6px 24px rgba(0,0,0,.25); padding: 14px 16px 18px; z-index: 5; }
   .sheetbody { max-width: 40em; margin: 0 auto; }
@@ -162,8 +163,8 @@ function effTeams() {
   for (const [m, to] of Object.entries(moved)) if (byId[m] && by[to] && origOf[m] !== to) by[to].members.push(m);
   return ts;
 }
-let S = { arrived: {}, walkins: [], merged: {}, moved: {}, newteams: [], self: {} };
-let SV = { arrived: {}, walkins: [], merged: {}, moved: {}, newteams: [], self: {}, seq: -1 };
+let S = { arrived: {}, walkins: [], merged: {}, moved: {}, newteams: [], self: {}, open: {} };
+let SV = { arrived: {}, walkins: [], merged: {}, moved: {}, newteams: [], self: {}, open: {}, seq: -1 };
 let busy = false, again = false;
 const PENDING = [];
 if (!SERVER) try { S = Object.assign(S, JSON.parse(localStorage.getItem(KEY) || '{}')); } catch (e) {}
@@ -194,6 +195,7 @@ function render() {
   $('teams').innerHTML = Object.entries(groups).map(([head, parts]) => {
     const size = parts.reduce((n, t) => n + present(t, S.arrived, S.walkins), 0);
     const together = parts.every(t => t.together);
+    const say = sayOf([head, ...parts.map(t => t.id)]);
     const listed = parts.reduce((n, t) => n + t.members.length + S.walkins.filter(w => w.team === t.id).length, 0);
     const low = !together && size < config.teamMin && listed > 0;
     const exp = parts.reduce((n, t) => n + (t.expected || 0), 0);
@@ -202,10 +204,11 @@ function render() {
       ...t.members.map(id => { const p = byId[id], extra = [S.self && S.self[id] && S.arrived[id] ? 'checked in on their phone' : '', p.note, p.brief && !(t.brief || '').includes(p.brief) ? p.brief : '', S.moved && S.moved[id] && origOf[id] !== S.moved[id] ? 'moved from ' + tLabel(origOf[id]) : ''].filter(Boolean).join(' · '); return `<label class="m ${S.arrived[id] ? 'here' : ''}"><input type="checkbox" data-id="${esc(id)}" ${S.arrived[id] ? 'checked' : ''}><span class="n">${esc(p.name)} ${extra ? '<small>' + esc(extra) + '</small>' : ''}</span><button class="mv" data-mv="${esc(id)}" aria-label="Move ${esc(p.name)} to another team">Move</button></label>`; }),
       ...S.walkins.filter(w => w.team === t.id).map(w => `<label class="m here"><input type="checkbox" checked disabled><span class="n">${esc(w.name)} <small>walk-in</small></span><button class="mv" data-mvw="${esc(w.key || '')}" aria-label="Move ${esc(w.name)} to another team">Move</button></label>`)
     ]).join('');
-    return `<section class="team ${low ? 'low' : 'ok'}" aria-label="${esc(title)}"><h2><span>${esc(title)}</span><span class="tag ${low ? 'low' : 'ok'}">${size} here${listed === 0 ? ' · empty, table is free' : low ? ' · needs ' + (config.teamMin - size) + ' more' : together && size > 0 && size < config.teamMin ? ' · came together; could take ' + (config.teamMin - size) + ' more walk-in' + (config.teamMin - size > 1 ? 's' : '') + ' (ask them)' : ''}</span></h2>
+    return `<section class="team ${low ? 'low' : 'ok'}" aria-label="${esc(title)}"><h2><span>${esc(title)}</span><span class="tag ${low ? 'low' : 'ok'}">${size} here${listed === 0 ? ' · empty, table is free' : low ? ' · needs ' + (config.teamMin - size) + ' more' : !together ? '' : say === 'yes' ? ': preformed team, open to walk-ins' : say === 'no' ? ': preformed team, no walk-ins' : size < (config.teamIdeal || config.teamMax) ? ': preformed team: ask to add up to ' + ((config.teamIdeal || config.teamMax) - size) : ': preformed team'}${together ? ` <button class="wk" data-wk="${esc(head)}" data-say="${say}" aria-label="Does ${esc(title)} take walk-ins? Now: ${say || 'ask them'}. Press to change">Walk-ins: ${say || 'ask'}</button>` : ''}</span></h2>
       <div class="brief">${esc(parts.map(t => t.brief).filter(Boolean).join(' / ') || 'No interest given')}${exp ? ' · ' + exp + ' named but not on the list' : ''}</div>${rows}</section>`;
   }).join('');
   document.querySelectorAll('#teams button[data-mv]').forEach(b => b.onclick = e => { e.preventDefault(); openMove({ id: b.dataset.mv }); });
+  document.querySelectorAll('#teams button[data-wk]').forEach(b => b.onclick = e => { e.preventDefault(); const next = { '': 'yes', yes: 'no', no: '' }[b.dataset.say || '']; op({ type: 'walkins', team: b.dataset.wk, says: next }); render(); });
   document.querySelectorAll('#teams button[data-mvw]').forEach(b => b.onclick = e => { e.preventDefault(); openMove({ key: b.dataset.mvw }); });
   document.querySelectorAll('#teams input[data-id]').forEach(cb => cb.onchange = () => { op({ type: cb.checked ? 'arrive' : 'unarrive', id: cb.dataset.id }); render(); search(); });
   save();
@@ -270,9 +273,9 @@ $('wb').innerHTML = '<option value="">No preference</option>' + [...new Set(team
 const refreshWt = () => { const v = $('wt').value; $('wt').innerHTML = '<option value="">No, find one for them</option>' + mergedView(teams, S.merged).map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join(''); if ([...$('wt').options].some(o => o.value === v)) $('wt').value = v; };
 const roleOf = Object.fromEntries(roster.filter(p => p.note).map(p => [p.id, p.note]));
 $('wr').innerHTML = '<option value="">None or not sure</option>' + [...new Set(roster.map(p => p.note).filter(Boolean))].sort().map(r => `<option>${esc(r)}</option>`).join('');
-// Teams that said no to a walk-in, on this page only (nothing is stored), so they are not suggested
-// again while it stays open. Staff can still choose them under "Joining a team?".
-const saidNo = [];
+// What a team that came together said about walk-ins ("yes" or "no"), shared with every desk. A merged
+// team takes "no" if any part said no (the engine reads every part).
+const sayOf = ids => ids.some(id => (S.open || {})[id] === 'no') ? 'no' : ids.some(id => (S.open || {})[id] === 'yes') ? 'yes' : '';
 const why = r => [r.here === 0 ? 'nobody here yet' : r.here + ' here' + (r.waiting ? ', ' + r.waiting + ' more expected' : ''),
   r.tier === 0 ? 'short, needs people' : r.tier === 3 ? '' : 'this makes ' + (r.size + 1),
   r.match ? 'same interest' : '', r.needsRole ? 'no ' + $('wr').value + ' yet' : ''].filter(Boolean).join(' · ');
@@ -280,11 +283,11 @@ $('wadd').onclick = () => {
   const name = $('wn').value.trim(); if (!name) { $('wn').focus(); return; }
   const brief = $('wb').value, role = $('wr').value;
   const views = mergedView(teams, S.merged);
-  const ranked = $('wt').value ? [] : rankWalkin(brief, views, S.arrived, config, S.walkins, { role, roleOf, beforeMerge: beforeMerge(), skip: saidNo });
+  const ranked = $('wt').value ? [] : rankWalkin(brief, views, S.arrived, config, S.walkins, { role, roleOf, beforeMerge: beforeMerge(), says: S.open || {} });
   const chosenView = $('wt').value && views.find(t => t.id === $('wt').value);
   const chosenHere = chosenView ? present(chosenView, S.arrived, S.walkins) : 0;
   const choices = $('wt').value ? [{ id: $('wt').value, chosen: true, full: chosenHere >= config.teamMax, here: chosenHere }] : ranked.slice(0, 3);
-  if (!choices.length) { $('wres').textContent = 'Every team is full' + (saidNo.length ? ' or said no' : '') + '. Ask a team builder.'; return; }
+  if (!choices.length) { $('wres').textContent = 'Every team is full or said no to walk-ins. Ask a team builder.'; return; }
   // Someone registered may have this name and not be ticked yet: offer them first. A walk-in is always
   // a new person, so if it is someone else with the same name, carry on.
   // Not only the exact name: they may be listed as "Cy" and give "Cy Smith" at the desk.
@@ -297,8 +300,8 @@ $('wadd').onclick = () => {
   const over = choices.some(r => r.overbooked) ? '<div class="note">Every team is full if all their registered people come. These count only who is here now.</div>' : '';
   $('wres').innerHTML = `${hint}<div><strong>${esc(name)}</strong>${choices.length > 1 ? ': best first' : ''}</div>${over}${rows}`;
   document.querySelectorAll('[data-that]').forEach(b => b.onclick = () => { op({ type: 'arrive', id: b.dataset.that }); tell(byId[b.dataset.that].name, finalTeam(teamOf(b.dataset.that).id)); $('wn').value = ''; $('wres').textContent = 'Checked in.'; render(); });
-  document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { const tid = b.dataset.add; op({ type: 'walkin', key: rand(), name, brief, role, team: tid }); saidNo.length = 0; $('wn').value = ''; $('wr').value = ''; $('wt').value = ''; $('wres').textContent = 'Added.'; tell(name, finalTeam(tid)); render(); });
-  document.querySelectorAll('[data-no]').forEach(b => b.onclick = () => { saidNo.push(b.dataset.no); $('wadd').onclick(); });
+  document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { const tid = b.dataset.add; op({ type: 'walkin', key: rand(), name, brief, role, team: tid }); $('wn').value = ''; $('wr').value = ''; $('wt').value = ''; $('wres').textContent = 'Added.'; tell(name, finalTeam(tid)); render(); });
+  document.querySelectorAll('[data-no]').forEach(b => b.onclick = () => { op({ type: 'walkins', team: b.dataset.no, says: 'no' }); render(); $('wadd').onclick(); });
 };
 $('copy').onclick = async () => {
   const ids = Object.keys(S.arrived).filter(k => S.arrived[k]).sort();
@@ -329,8 +332,8 @@ $('addpaste').onclick = () => {
   } catch (e) { $('pres').textContent = 'That did not work (' + e.message + '). Copy it again from the other desk.'; }
 };
 $('save').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = 'checkin-backup.json'; a.click(); };
-$('load').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const o = JSON.parse(t); const ok = o && typeof o.arrived === 'object' && Array.isArray(o.walkins) && typeof o.merged === 'object'; if (!ok) throw new Error('bad'); S = { arrived: o.arrived, walkins: o.walkins, merged: o.merged, moved: o.moved || {}, newteams: o.newteams || [] }; save(); render(); }).catch(() => alert('That file is not a backup from this board.')); };
-$('reset').onclick = () => { if (confirm('Clear every tick and walk-in name on this device?')) { S = { arrived: {}, walkins: [], merged: {}, moved: {}, newteams: [] }; try { localStorage.removeItem(KEY); } catch (e) {} render(); $('merges').hidden = true; } };
+$('load').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { const o = JSON.parse(t); const ok = o && typeof o.arrived === 'object' && Array.isArray(o.walkins) && typeof o.merged === 'object'; if (!ok) throw new Error('bad'); S = { arrived: o.arrived, walkins: o.walkins, merged: o.merged, moved: o.moved || {}, newteams: o.newteams || [], self: o.self || {}, open: o.open || {} }; save(); render(); }).catch(() => alert('That file is not a backup from this board.')); };
+$('reset').onclick = () => { if (confirm('Clear every tick and walk-in name on this device?')) { S = { arrived: {}, walkins: [], merged: {}, moved: {}, newteams: [], self: {}, open: {} }; try { localStorage.removeItem(KEY); } catch (e) {} render(); $('merges').hidden = true; } };
 $('print').onclick = () => {
   const sorted = [...roster].sort((a, b) => a.name.localeCompare(b.name));
   $('print-area').innerHTML = '<h1>' + esc(D.title) + ': alphabetical</h1><table><tr><th></th><th>Name</th><th>Team</th></tr>' + sorted.map(p => `<tr><td>${S.arrived[p.id] ? '✔' : '☐'}</td><td>${esc(p.name)}</td><td>${esc(tLabel(finalTeam(teamOf(p.id).id)))}</td></tr>`).join('') + '</table><h1 style="break-before:page">By team</h1>' +
@@ -346,7 +349,7 @@ render();
 // is down.
 const clone = o => JSON.parse(JSON.stringify(o));
 // What matters about a state, in one fixed order, so two states that mean the same compare equal.
-const canon = s => JSON.stringify([Object.keys(s.arrived).filter(k => s.arrived[k]).sort(), s.walkins.map(w => [w.key, w.name, w.team, w.brief || '', w.role || '']).sort(), Object.keys(s.merged).sort().map(k => [k, s.merged[k]]), Object.keys(s.self || {}).filter(k => s.self[k]).sort(), Object.keys(s.moved || {}).sort().map(k => [k, s.moved[k]]), s.newteams || []]);
+const canon = s => JSON.stringify([Object.keys(s.arrived).filter(k => s.arrived[k]).sort(), s.walkins.map(w => [w.key, w.name, w.team, w.brief || '', w.role || '']).sort(), Object.keys(s.merged).sort().map(k => [k, s.merged[k]]), Object.keys(s.self || {}).filter(k => s.self[k]).sort(), Object.keys(s.moved || {}).sort().map(k => [k, s.moved[k]]), s.newteams || [], Object.keys(s.open || {}).sort().map(k => [k, s.open[k]])]);
 const net = ok => { $('net').textContent = ok ? 'Shared with the other desks' : 'No connection: your ticks are kept here and will send when it is back'; };
 function applyEv(st, e) {
   if (e.type === 'arrive') st.arrived[e.id] = true;
@@ -359,6 +362,7 @@ function applyEv(st, e) {
   }
   else if (e.type === 'merge') st.merged[e.id] = e.team;
   else if (e.type === 'unmerge') delete st.merged[e.id];
+  else if (e.type === 'walkins') { st.open = st.open || {}; if (e.says) st.open[e.team] = e.says; else delete st.open[e.team]; }
 }
 // Every change a person makes goes through here.
 function op(e) {
@@ -368,7 +372,7 @@ function op(e) {
 function rebuild() {
   const next = clone(SV);
   for (const e of PENDING) applyEv(next, e);
-  if (canon(next) !== canon(S)) { S = { arrived: next.arrived, walkins: next.walkins, merged: next.merged, moved: next.moved || {}, newteams: next.newteams || [], self: next.self || {} }; render(); refreshWt(); }
+  if (canon(next) !== canon(S)) { S = { arrived: next.arrived, walkins: next.walkins, merged: next.merged, moved: next.moved || {}, newteams: next.newteams || [], self: next.self || {}, open: next.open || {} }; render(); refreshWt(); }
 }
 async function api(path, body) {
   const go = () => fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -385,7 +389,7 @@ async function sync() {
     const batch = PENDING.slice(0, 100);
     const st = batch.length ? await api('/api/events', { events: batch }) : await api('/api/state');
     PENDING.splice(0, batch.length); // the server has them (or skipped one that did not fit)
-    SV = { arrived: st.arrived, walkins: st.walkins, merged: st.merged, moved: st.moved || {}, newteams: st.newteams || [], self: st.self || {}, seq: st.seq };
+    SV = { arrived: st.arrived, walkins: st.walkins, merged: st.merged, moved: st.moved || {}, newteams: st.newteams || [], self: st.self || {}, open: st.open || {}, seq: st.seq };
     rebuild();
     if (PENDING.length) again = true;
     net(true);

@@ -36,7 +36,9 @@ included), then a team that stays at or under `teamIdeal`, then one that stays a
 Within each step, teams that came together come after the others, then teams of the walk-in's brief,
 then teams with nobody of the walk-in's role here (if the desk gave one), then the team closest to that
 size. The desk sees the best three with the reason for each. For a team that came together it can press
-"They said no", and that team is not suggested again for that walk-in. Staff can always pick a
+"They said no". That is shared with every desk, like the "Walk-ins: ask / yes / no" button on each
+preformed team: "no" means the team is never suggested, "yes" means it is treated like any other team
+(no need to ask). Staff can always pick a
 team themselves; "Find someone" also finds walk-ins, and "Walk-in joins them" puts a new walk-in on a
 friend's team.
 - `briefs`: the themes or problem briefs people choose. `near` lists other brief ids, closest first, and

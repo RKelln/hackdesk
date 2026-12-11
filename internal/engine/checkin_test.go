@@ -120,6 +120,12 @@ func TestWalkinRules(t *testing.T) {
 	if got := PlaceWalkin("", v, st, off, WalkinOpts{}); got != "t1" { // not together teams: the closest to full, under max
 		t.Fatalf("option off: %s", got)
 	}
+	if got := PlaceWalkin("", v, st, cfg, WalkinOpts{Says: map[string]string{"t3": "no"}}); got != "t1" { // t3 said no
+		t.Fatalf("said no: %s", got)
+	}
+	if got := PlaceWalkin("", v, st, off, WalkinOpts{Says: map[string]string{"t3": "yes"}}); got != "t3" { // said yes: like any team
+		t.Fatalf("said yes: %s", got)
+	}
 	short := here("a1", "a2", "a3", "a4", "a5", "b1", "b2", "b3", "b4", "c1", "c2", "c3")
 	if got := PlaceWalkin("Access", v, short, off, WalkinOpts{}); got != "t3" { // a short together team is always topped up
 		t.Fatalf("short together: %s", got)

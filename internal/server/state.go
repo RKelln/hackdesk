@@ -24,7 +24,8 @@ const (
 )
 
 // Event is one change. Types: arrive, unarrive, selfarrive (the person did it themselves), walkin, merge, unmerge,
-// move (one person, or one walk-in by key, to another team, which may be a new one).
+// move (one person, or one walk-in by key, to another team, which may be a new one), walkins (whether a team
+// that came together takes walk-ins: says "yes", "no", or "" to ask them).
 type Event struct {
 	Type  string `json:"type"`
 	ID    string `json:"id,omitempty"`    // person id (arrive, unarrive, move) or the team that was merged away (merge, unmerge)
@@ -32,6 +33,7 @@ type Event struct {
 	Name  string `json:"name,omitempty"`  // walkin
 	Brief string `json:"brief,omitempty"` // walkin
 	Role  string `json:"role,omitempty"`  // walkin, optional
+	Says  string `json:"says,omitempty"`  // walkins: "yes", "no" or "" (ask)
 	Key   string `json:"key,omitempty"`   // walkin: chosen by the device, so a retry is not a second person; move: the walk-in to move
 }
 
@@ -64,6 +66,8 @@ type State struct {
 	// Self marks people who checked themselves in on their phone, so staff can tell them from desk
 	// check-ins. It is information only: they count as here.
 	Self map[string]bool `json:"self"`
+	// Open is what a team that came together said about walk-ins: "yes" or "no" (missing: ask them).
+	Open map[string]string `json:"open"`
 }
 
 // Store holds the state and its log.
@@ -130,7 +134,7 @@ func Open(dir string, personIDs, teamIDs []string, expire time.Duration) (*Store
 }
 
 func (s *Store) reset() {
-	s.st = State{Arrived: map[string]bool{}, Walkins: []Walkin{}, Merged: map[string]string{}, Moved: map[string]string{}, NewTeams: []string{}, Self: map[string]bool{}}
+	s.st = State{Arrived: map[string]bool{}, Walkins: []Walkin{}, Merged: map[string]string{}, Moved: map[string]string{}, NewTeams: []string{}, Self: map[string]bool{}, Open: map[string]string{}}
 }
 
 // replay rebuilds the state. Lines that do not parse (a cut last line, junk) and events that no
@@ -174,7 +178,10 @@ func (s *Store) Snapshot() State {
 }
 
 func (s *Store) copy() State {
-	c := State{Seq: s.st.Seq, Arrived: map[string]bool{}, Walkins: append([]Walkin{}, s.st.Walkins...), Merged: map[string]string{}, Moved: map[string]string{}, NewTeams: append([]string{}, s.st.NewTeams...), Self: map[string]bool{}}
+	c := State{Seq: s.st.Seq, Arrived: map[string]bool{}, Walkins: append([]Walkin{}, s.st.Walkins...), Merged: map[string]string{}, Moved: map[string]string{}, NewTeams: append([]string{}, s.st.NewTeams...), Self: map[string]bool{}, Open: map[string]string{}}
+	for k, v := range s.st.Open {
+		c.Open[k] = v
+	}
 	for k, v := range s.st.Moved {
 		c.Moved[k] = v
 	}
@@ -394,6 +401,21 @@ func (s *Store) apply(e Event, live bool) (bool, error) {
 			at = s.st.Merged[at]
 		}
 		s.st.Merged[e.ID] = e.Team
+	case "walkins":
+		if !s.teamOK(e.Team) {
+			return false, fmt.Errorf("unknown team")
+		}
+		if e.Says != "" && e.Says != "yes" && e.Says != "no" {
+			return false, fmt.Errorf("says is yes, no or empty")
+		}
+		if s.st.Open[e.Team] == e.Says {
+			return false, nil
+		}
+		if e.Says == "" {
+			delete(s.st.Open, e.Team)
+		} else {
+			s.st.Open[e.Team] = e.Says
+		}
 	case "unmerge":
 		if !s.teamOK(e.ID) {
 			return false, fmt.Errorf("unknown team")

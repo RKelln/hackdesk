@@ -50,27 +50,33 @@ export function status(team, arrived, config, walkins = []) {
 // or under teamMax. Within each: teams that came together after the others, the walk-in's brief, a team
 // with no one of the walk-in's role here, the team closest to the size being filled (so teams get
 // finished), then plan order.
-// opts: { role, roleOf: {personId: role}, beforeMerge, skip: [teamId] (teams that said no) }.
+// opts: { role, roleOf: {personId: role}, beforeMerge, skip: [teamId], says: {teamId: 'yes'|'no'} }.
+// says is what a team that came together told the desk: "no" leaves it out, "yes" treats it like any
+// other team (no need to ask). A merged team takes "no" if any part said no.
 // With config.walkinsToTogether false, a team that came together takes walk-ins only while short.
 export function rankWalkin(brief, teams, arrived, config, walkins = [], opts = {}) {
   const ideal = config.teamIdeal || config.teamMax, toTogether = config.walkinsToTogether !== false;
   const skip = new Set(opts.skip || []), roleOf = opts.roleOf || {};
   const rows = [];
+  const says = opts.says || {};
   teams.forEach((t, i) => {
     if (skip.has(t.id)) return;
+    const ids = t.ids || [t.id];
+    const say = ids.some(id => says[id] === 'no') ? 'no' : ids.some(id => says[id] === 'yes') ? 'yes' : '';
+    if (say === 'no') return;
+    const together = !!t.together && say !== 'yes';
     const here = present(t, arrived, walkins);
     const waiting = opts.beforeMerge ? t.members.filter(id => !arrived[id]).length : 0;
     const size = here + waiting;
     if (size >= config.teamMax) return;
     const short = here > 0 && size < config.teamMin;
-    if (t.together && here > 0 && !short && !toTogether) return;
+    if (together && here > 0 && !short && !toTogether) return;
     const tier = here === 0 ? 3 : short ? 0 : size + 1 <= ideal ? 1 : 2;
     const match = brief && (t.brief || '').split(' / ').includes(brief);
-    const ids = t.ids || [t.id];
     const hasRole = !opts.role || t.members.some(id => arrived[id] && roleOf[id] === opts.role) ||
       walkins.some(w => ids.includes(w.team) && w.role === opts.role);
-    rows.push({ id: t.id, together: !!t.together, here, waiting, size, tier, match: !!match, needsRole: !hasRole,
-      key: [tier, t.together ? 1 : 0, match ? 0 : 1, hasRole ? 1 : 0, here === 0 ? size : -size, i] });
+    rows.push({ id: t.id, together, here, waiting, size, tier, match: !!match, needsRole: !hasRole,
+      key: [tier, together ? 1 : 0, match ? 0 : 1, hasRole ? 1 : 0, here === 0 ? size : -size, i] });
   });
   rows.sort((a, b) => { for (let k = 0; k < a.key.length; k++) if (a.key[k] !== b.key[k]) return a.key[k] - b.key[k]; return 0; });
   // Before the merge time every team may be full of people still expected: then count only who is

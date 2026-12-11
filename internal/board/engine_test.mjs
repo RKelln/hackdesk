@@ -20,6 +20,8 @@ test('walk-ins: never an empty team, short first, then to ideal, together teams 
   assert.equal(placeWalkin('Privacy', ts, st, cfg).id, 't2');
   assert.deepEqual(placeWalkin('', ts, st, cfg, w), { id: 't3', together: true });
   assert.equal(placeWalkin('', ts, st, { ...cfg, walkinsToTogether: false }, w).id, 't1');
+  assert.equal(placeWalkin('', ts, st, cfg, w, { says: { t3: 'no' } }).id, 't1');
+  assert.deepEqual(placeWalkin('', ts, st, { ...cfg, walkinsToTogether: false }, w, { says: { t3: 'yes' } }), { id: 't3', together: false });
   const short = here('a1', 'a2', 'a3', 'a4', 'a5', 'b1', 'b2', 'b3', 'b4', 'c1', 'c2', 'c3');
   assert.equal(placeWalkin('Access', ts, short, { ...cfg, walkinsToTogether: false }).id, 't3');
 });

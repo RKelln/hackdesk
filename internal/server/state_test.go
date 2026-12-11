@@ -257,3 +257,22 @@ func TestMadeTeamsAreCapped(t *testing.T) {
 		t.Fatalf("%d", len(st.NewTeams))
 	}
 }
+
+func TestTeamsSayYesOrNoToWalkinsAndItReplays(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, 0)
+	st, rejected, err := s.Apply([]Event{{Type: "walkins", Team: "t1", Says: "no"}, {Type: "walkins", Team: "t2", Says: "yes"},
+		{Type: "walkins", Team: "t2", Says: "yes"}, {Type: "walkins", Team: "t9", Says: "no"}, {Type: "walkins", Team: "t3", Says: "maybe"}})
+	if err != nil || rejected != 2 || st.Open["t1"] != "no" || st.Open["t2"] != "yes" || len(st.Open) != 2 || st.Seq != 2 {
+		t.Fatalf("%v %d %+v", err, rejected, st)
+	}
+	st, _, _ = s.Apply([]Event{{Type: "walkins", Team: "t1"}})
+	if _, ok := st.Open["t1"]; ok {
+		t.Fatal("empty says should go back to ask")
+	}
+	s.Close()
+	again := open(t, dir, 0)
+	if got := again.Snapshot(); got.Open["t2"] != "yes" || len(got.Open) != 1 {
+		t.Fatalf("replay: %+v", got.Open)
+	}
+}

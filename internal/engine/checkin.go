@@ -299,6 +299,7 @@ type WalkinOpts struct {
 	RoleOf      map[string]string
 	BeforeMerge bool
 	Skip        map[string]bool
+	Says        map[string]string // what a team that came together said: "yes" or "no"
 }
 
 // PlaceWalkin picks a team for someone who was not on the roster; it mirrors rankWalkin in
@@ -311,6 +312,18 @@ func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config, o
 		if o.Skip[v.ID] {
 			continue
 		}
+		say := ""
+		for _, id := range v.IDs {
+			if o.Says[id] == "no" {
+				say = "no"
+			} else if o.Says[id] == "yes" && say == "" {
+				say = "yes"
+			}
+		}
+		if say == "no" {
+			continue
+		}
+		together := v.Together && say != "yes"
 		here := Present(v, st)
 		size := here
 		if o.BeforeMerge {
@@ -324,7 +337,7 @@ func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config, o
 			continue
 		}
 		short := here > 0 && size < cfg.TeamMin
-		if v.Together && here > 0 && !short && !toTogether {
+		if together && here > 0 && !short && !toTogether {
 			continue
 		}
 		k := [6]int{1, 0, 1, 1, -size, i}
@@ -336,7 +349,7 @@ func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config, o
 		case size+1 > cfg.TeamIdeal:
 			k[0] = 2
 		}
-		if v.Together {
+		if together {
 			k[1] = 1
 		}
 		if briefLabel != "" && contains(v.Brief, briefLabel) {
