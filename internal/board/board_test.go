@@ -121,7 +121,7 @@ func TestEncryptedBoardHidesNamesAndOpensWithThePassphrase(t *testing.T) {
 }
 
 func TestSignsCarryNumbersAndThemesButNoNames(t *testing.T) {
-	h := Signs([]model.Team{{ID: "t1", Label: "Team 1", Brief: "Privacy <x>", Members: []string{"p1"}}, {ID: "t2", Label: "Team 2", Members: []string{"p2"}}}, 2)
+	h := Signs([]model.Team{{ID: "t1", Label: "Team 1", Brief: "Privacy <x>", Members: []string{"p1"}}, {ID: "t2", Label: "Team 2", Members: []string{"p2"}}}, SignOptions{Spare: 2})
 	for _, want := range []string{`<div class="num">1</div>`, `<div class="num">2</div>`, `<div class="num">3</div>`, `<div class="num">4</div>`, "Privacy &lt;x&gt;"} {
 		if !strings.Contains(h, want) {
 			t.Errorf("missing %q", want)
@@ -129,6 +129,23 @@ func TestSignsCarryNumbersAndThemesButNoNames(t *testing.T) {
 	}
 	if strings.Contains(h, "p1") || strings.Contains(h, "Fakelee") {
 		t.Fatal("a sign holds no people")
+	}
+}
+
+func TestSignsTwoUpPairsSignsAndCanDropThemes(t *testing.T) {
+	teams := []model.Team{{ID: "t1", Brief: "Privacy", Members: []string{"p1"}}, {ID: "t2", Brief: "Housing"}, {ID: "t3"}}
+	h := Signs(teams, SignOptions{TwoUp: true, NoTheme: true})
+	if got := strings.Count(h, `<div class="page">`); got != 2 {
+		t.Fatalf("3 signs two-up: want 2 pages, got %d", got)
+	}
+	if strings.Count(h, `<section class="sign">`) != 3 {
+		t.Fatal("want 3 signs")
+	}
+	if strings.Contains(h, "Privacy") || strings.Contains(h, "Housing") {
+		t.Fatal("no-theme still shows a theme")
+	}
+	if strings.Contains(Signs(teams, SignOptions{}), `<div class="page">`) {
+		t.Fatal("one-up should not pair")
 	}
 }
 

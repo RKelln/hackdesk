@@ -22,5 +22,5 @@ Formats are in `docs/FORMATS.md` at the root of the hackdesk repo; read it when 
    (`--overrides`). For a small change to a finished plan use `hackdesk move --to <team> <ids>`
    (or `--new "Team 9"`).
 5. `hackdesk check` after every change. No errors before you hand anything over.
-6. `hackdesk signs --spare 2` (table sheets, no names) and either `hackdesk board --encrypt`
+6. `hackdesk signs --spare 2` (table sheets, no names; `--two-up` for two per page, `--no-theme` for numbers only) and either `hackdesk board --encrypt`
    (one file, one desk) or `hackdesk serve` (several desks; `docs/SERVE.md`).

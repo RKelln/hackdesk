@@ -38,6 +38,7 @@ sends them to a volunteer.
 
 Every team gets a number, including groups who arrived together. Print the table signs
 (`hackdesk signs --spare 2`: one big number and the theme per sheet, no names) and put one on each
-table. The check-in board shows a large "Team N" after each check-in and walk-in, so the desk says one
+table. `--two-up` puts two signs on each landscape page to cut down the middle (half the paper); `--no-theme`
+leaves the theme off, for a day when teams may merge or change topic. The check-in board shows a large "Team N" after each check-in and walk-in, so the desk says one
 thing: "you're Team 3, table 3". If short teams are merged on the day, people are sent to the team they
 merged into.

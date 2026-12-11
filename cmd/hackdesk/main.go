@@ -38,7 +38,8 @@ const usage = `hackdesk: run a community hackathon.
   hackdesk check                        check teams.json: nobody lost or doubled, sizes, walk-in seats
   hackdesk move --to t2 p5 p7           move people between teams (or --new "Label"); --force for closed groups
   hackdesk board [--encrypt]            build the offline check-in board (board.html); --encrypt locks the names
-  hackdesk signs [--spare 2]            printable table signs, one big team number each (no names)
+  hackdesk signs [--spare 2] [--two-up] [--no-theme]
+                                       printable table signs, one big team number each (no names)
   hackdesk serve                        run the check-in site for several desks (see docs/SERVE.md)
   hackdesk wipe --data ./data           delete the check-in data of an event
   hackdesk version
@@ -605,6 +606,8 @@ func cmdSigns(args []string) error {
 	teams := fs.String("teams", "teams.json", "the teams")
 	out := fs.String("out", "signs.html", "where to write the signs")
 	spare := fs.Int("spare", 0, "extra numbered sheets after the last team, for tables added on the day")
+	twoUp := fs.Bool("two-up", false, "two signs side by side on each landscape page, to cut down the middle")
+	noTheme := fs.Bool("no-theme", false, "leave the team's theme off (teams may merge or change topic on the day)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -613,9 +616,14 @@ func cmdSigns(args []string) error {
 	if err := readJSON(*teams, &ts); err != nil {
 		return err
 	}
-	if err := writeFile(*out, []byte(board.Signs(ts, *spare)), 0o644); err != nil {
+	if err := writeFile(*out, []byte(board.Signs(ts, board.SignOptions{Spare: *spare, TwoUp: *twoUp, NoTheme: *noTheme})), 0o644); err != nil {
 		return err
 	}
-	fmt.Printf("Wrote %s: %d signs. Open it in a browser and print (landscape, no margins). It holds no names.\n", *out, len(ts)+*spare)
+	n := len(ts) + *spare
+	if *twoUp {
+		fmt.Printf("Wrote %s: %d signs on %d pages. Print landscape, no margins, at 100%%, then cut down the dashed line. It holds no names.\n", *out, n, (n+1)/2)
+	} else {
+		fmt.Printf("Wrote %s: %d signs. Open it in a browser and print (landscape, no margins). It holds no names.\n", *out, n)
+	}
 	return nil
 }

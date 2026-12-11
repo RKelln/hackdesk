@@ -17,7 +17,7 @@ hackdesk facts                        # the roster without names, for an assista
 hackdesk check                        # nobody lost or doubled; sizes; seats free for walk-ins
 hackdesk move --to t2 p5 p7           # a small change to a finished plan
 hackdesk board [--encrypt]            # teams -> board.html: an offline check-in board; --encrypt locks the names
-hackdesk signs [--spare 2]            # printable table sheets: "Team N" and the theme, no names
+hackdesk signs [--spare 2] [--two-up] [--no-theme]  # printable table sheets: "Team N" and the theme, no names
 hackdesk serve                        # the same board for several desks, in sync (docs/SERVE.md, deploy/)
 hackdesk wipe                         # delete the check-in log afterwards
 ```
