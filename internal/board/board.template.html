@@ -188,7 +188,7 @@ function render() {
   const total = roster.length + S.walkins.length;
   const here = Object.keys(S.arrived).filter(k => S.arrived[k]).length + S.walkins.length;
   const views = mergedView(teams, S.merged);
-  const seats = seatsFree(views, S.arrived, config, S.walkins, beforeMerge());
+  const seats = seatsFree(views, S.arrived, config, S.walkins, beforeMerge(), S.open || {});
   $('count').textContent = here + ' here of ' + total + ' expected · ' + seats + ' seats free for walk-ins' + (seats < 3 ? ' (running low)' : '') + (Object.keys(S.self || {}).filter(k => S.self[k] && S.arrived[k]).length ? ' · ' + Object.keys(S.self).filter(k => S.self[k] && S.arrived[k]).length + ' on their phone' : '');
   const groups = {};
   for (const t of teams) (groups[finalTeam(t.id)] = groups[finalTeam(t.id)] || []).push(t);

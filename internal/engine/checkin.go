@@ -314,6 +314,9 @@ func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config, o
 		}
 		say := ""
 		for _, id := range v.IDs {
+			if !v.Together {
+				break
+			}
 			if o.Says[id] == "no" {
 				say = "no"
 			} else if o.Says[id] == "yes" && say == "" {

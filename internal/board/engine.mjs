@@ -62,7 +62,8 @@ export function rankWalkin(brief, teams, arrived, config, walkins = [], opts = {
   teams.forEach((t, i) => {
     if (skip.has(t.id)) return;
     const ids = t.ids || [t.id];
-    const say = ids.some(id => says[id] === 'no') ? 'no' : ids.some(id => says[id] === 'yes') ? 'yes' : '';
+    // Only a team that (still) came together as a whole has a say: once merged with others it has no button.
+    const say = !t.together ? '' : ids.some(id => says[id] === 'no') ? 'no' : ids.some(id => says[id] === 'yes') ? 'yes' : '';
     if (say === 'no') return;
     const together = !!t.together && say !== 'yes';
     const here = present(t, arrived, walkins);
@@ -92,9 +93,9 @@ export function placeWalkin(brief, teams, arrived, config, walkins = [], opts = 
 }
 
 // Seats left for walk-ins: teamMax less each team's size (with, before the merge time, the people
-// still expected).
-export function seatsFree(teams, arrived, config, walkins = [], beforeMerge = false) {
-  return teams.reduce((n, t) => n + Math.max(0, config.teamMax - present(t, arrived, walkins) -
+// still expected). A team that came together and said no to walk-ins has none.
+export function seatsFree(teams, arrived, config, walkins = [], beforeMerge = false, says = {}) {
+  return teams.reduce((n, t) => t.together && (t.ids || [t.id]).some(id => says[id] === 'no') ? n : n + Math.max(0, config.teamMax - present(t, arrived, walkins) -
     (beforeMerge ? t.members.filter(id => !arrived[id]).length : 0)), 0);
 }
 
