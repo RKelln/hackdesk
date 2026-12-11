@@ -7,7 +7,7 @@
 //             together = they arrived as a team; any size is fine, so they are never flagged low or merged away
 //             expected = people named by the team who are not on the roster (may or may not come)
 //   arrived { [personId]: true }  plus  extra walk-ins live in `walkins`
-//   walkin  { id, name, brief, team }
+//   walkin  { id, name, brief, role, team, gone }  gone = they left (unticked); they stay listed
 // Rules (Ryan, 2026-12-09): a team that arrives together is never split; a team under teamMin
 // present at the merge time joins another whole team. The engine only suggests; people decide.
 
@@ -15,7 +15,7 @@ export function present(team, arrived, walkins = []) {
   let n = 0;
   const ids = team.ids || [team.id];
   for (const id of team.members) if (arrived[id]) n++;
-  for (const w of walkins) if (ids.includes(w.team)) n++;
+  for (const w of walkins) if (ids.includes(w.team) && !w.gone) n++; // gone: a walk-in who left
   return n;
 }
 
@@ -75,7 +75,7 @@ export function rankWalkin(brief, teams, arrived, config, walkins = [], opts = {
     const tier = here === 0 ? 3 : short ? 0 : size + 1 <= ideal ? 1 : 2;
     const match = brief && (t.brief || '').split(' / ').includes(brief);
     const hasRole = !opts.role || t.members.some(id => arrived[id] && roleOf[id] === opts.role) ||
-      walkins.some(w => ids.includes(w.team) && w.role === opts.role);
+      walkins.some(w => ids.includes(w.team) && !w.gone && w.role === opts.role);
     rows.push({ id: t.id, together, here, waiting, size, tier, match: !!match, needsRole: !hasRole,
       key: [tier, together ? 1 : 0, match ? 0 : 1, hasRole ? 1 : 0, here === 0 ? size : -size, i] });
   });

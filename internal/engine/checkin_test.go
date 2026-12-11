@@ -216,3 +216,12 @@ func TestSameNameWalkinsAreTwoPeopleWhenTheyHaveKeys(t *testing.T) {
 		t.Fatalf("%+v", c.Walkins)
 	}
 }
+
+func TestAWalkinWhoLeftDoesNotCount(t *testing.T) {
+	v := views(three(), nil)
+	st := here("a")
+	st.Walkins = []Walkin{{ID: "w1", Team: "t1"}, {ID: "w2", Team: "t1", Gone: true}}
+	if got := Present(v[0], st); got != 2 {
+		t.Fatalf("present %d", got)
+	}
+}

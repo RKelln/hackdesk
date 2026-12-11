@@ -51,6 +51,8 @@ type Walkin struct {
 	Brief string `json:"brief,omitempty"`
 	Role  string `json:"role,omitempty"`
 	Team  string `json:"team"`
+	// Gone marks a walk-in who left (unticked); they stay on the list and can be ticked again.
+	Gone bool `json:"gone,omitempty"`
 }
 
 // State is what every desk sees.
@@ -315,6 +317,23 @@ func validNewTeam(id string) bool {
 func (s *Store) apply(e Event, live bool) (bool, error) {
 	switch e.Type {
 	case "arrive", "unarrive":
+		if e.ID == "" && e.Key != "" { // a walk-in who left, or came back
+			i := -1
+			for j, w := range s.st.Walkins {
+				if w.Key == e.Key {
+					i = j
+				}
+			}
+			if i < 0 {
+				return false, fmt.Errorf("unknown walk-in")
+			}
+			gone := e.Type == "unarrive"
+			if s.st.Walkins[i].Gone == gone {
+				return false, nil
+			}
+			s.st.Walkins[i].Gone = gone
+			break
+		}
 		if !s.people[e.ID] {
 			return false, fmt.Errorf("unknown person")
 		}

@@ -46,5 +46,6 @@ test('walk-ins: people still expected, roles, teams that said no, fallback', () 
   const fb = rankWalkin('', one, here('a1'), cfg, [], { beforeMerge: true });
   assert.equal(fb[0].id, 't1'); assert.equal(fb[0].overbooked, true);
   assert.equal(seatsFree(v, st, cfg, [], false), 6);
+  assert.equal(seatsFree(v, st, cfg, [{ id: 'g', team: 't1', gone: true }], false), 6); // a walk-in who left holds no seat
   assert.equal(seatsFree(v, st, cfg, [], true), 5);
 });

@@ -14,6 +14,7 @@ type Walkin struct {
 	Brief string `json:"brief,omitempty"`
 	Role  string `json:"role,omitempty"`
 	Team  string `json:"team"`
+	Gone  bool   `json:"gone,omitempty"` // left: unticked, still listed
 	// Key is chosen by the desk that added them. Two walk-ins with the same name are two people, told
 	// apart by it; a list with no keys falls back to name and team.
 	Key string `json:"key,omitempty"`
@@ -177,7 +178,7 @@ func Present(v View, st *State) int {
 	}
 	for _, w := range st.Walkins {
 		for _, id := range v.IDs {
-			if w.Team == id {
+			if w.Team == id && !w.Gone {
 				n++
 			}
 		}
@@ -380,7 +381,7 @@ func hasRole(v View, st *State, o WalkinOpts) bool {
 	}
 	for _, w := range st.Walkins {
 		for _, id := range v.IDs {
-			if w.Team == id && w.Role == o.Role {
+			if w.Team == id && !w.Gone && w.Role == o.Role {
 				return true
 			}
 		}

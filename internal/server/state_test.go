@@ -276,3 +276,19 @@ func TestTeamsSayYesOrNoToWalkinsAndItReplays(t *testing.T) {
 		t.Fatalf("replay: %+v", got.Open)
 	}
 }
+
+func TestAWalkinCanLeaveAndComeBack(t *testing.T) {
+	dir := t.TempDir()
+	s := open(t, dir, 0)
+	st, rejected, _ := s.Apply([]Event{{Type: "walkin", Name: "Wally", Team: "t1", Key: "key-aaaa-1"}, {Type: "unarrive", Key: "key-aaaa-1"},
+		{Type: "unarrive", Key: "key-aaaa-1"}, {Type: "unarrive", Key: "key-nobody-1"}})
+	if rejected != 1 || len(st.Walkins) != 1 || !st.Walkins[0].Gone || st.Seq != 2 {
+		t.Fatalf("%d %+v", rejected, st)
+	}
+	s.Close()
+	again := open(t, dir, 0)
+	st, _, _ = again.Apply([]Event{{Type: "arrive", Key: "key-aaaa-1"}})
+	if st.Walkins[0].Gone || st.Seq != 3 {
+		t.Fatalf("back: %+v", st)
+	}
+}
