@@ -31,6 +31,7 @@ type Event struct {
 	Team  string `json:"team,omitempty"`  // walkin and move: their team; merge: the team it joins
 	Name  string `json:"name,omitempty"`  // walkin
 	Brief string `json:"brief,omitempty"` // walkin
+	Role  string `json:"role,omitempty"`  // walkin, optional
 	Key   string `json:"key,omitempty"`   // walkin: chosen by the device, so a retry is not a second person; move: the walk-in to move
 }
 
@@ -46,6 +47,7 @@ type Walkin struct {
 	Key   string `json:"key"`
 	Name  string `json:"name"`
 	Brief string `json:"brief,omitempty"`
+	Role  string `json:"role,omitempty"`
 	Team  string `json:"team"`
 }
 
@@ -239,6 +241,7 @@ func (s *Store) Apply(evs []Event) (State, int, error) {
 func (s *Store) sanitized(e Event) Event {
 	e.Name = cleanName(e.Name)
 	e.Brief = cleanName(e.Brief)
+	e.Role = cleanName(e.Role)
 	return e
 }
 
@@ -341,7 +344,7 @@ func (s *Store) apply(e Event, live bool) (bool, error) {
 			return false, fmt.Errorf("too many walk-ins")
 		}
 		brief := cleanName(e.Brief)
-		s.st.Walkins = append(s.st.Walkins, Walkin{ID: fmt.Sprintf("w%d", len(s.st.Walkins)+1), Key: e.Key, Name: name, Brief: brief, Team: e.Team})
+		s.st.Walkins = append(s.st.Walkins, Walkin{ID: fmt.Sprintf("w%d", len(s.st.Walkins)+1), Key: e.Key, Name: name, Brief: brief, Role: cleanName(e.Role), Team: e.Team})
 	case "move":
 		if !s.teamOK(e.Team) && !(validNewTeam(e.Team) && len(s.st.NewTeams) < MaxNewTeams) {
 			return false, fmt.Errorf("unknown team")

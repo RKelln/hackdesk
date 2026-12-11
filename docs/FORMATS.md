@@ -29,10 +29,16 @@ hackdesk does not assume your form. You can (a) point `hackdesk import` at an ex
   team takes walk-ins only while it is short.
 
 Where the board suggests a walk-in goes: never a team with nobody here, unless no team has anyone yet.
-First a short team (one that came together included), then a team that stays at or under `teamIdeal`,
-then one that stays at or under `teamMax`. Within each step, teams that came together come after the
-others, then teams of the walk-in's brief, then the team closest to that size. Staff can always pick a
-team themselves instead.
+A team's size is who is here plus, before `mergeTime` (by the desk's clock, and until a merge is
+recorded), its registered people who have not arrived: they keep their seats. If that leaves every team
+full, the board counts only who is here and says so. Then: first a short team (one that came together
+included), then a team that stays at or under `teamIdeal`, then one that stays at or under `teamMax`.
+Within each step, teams that came together come after the others, then teams of the walk-in's brief,
+then teams with nobody of the walk-in's role here (if the desk gave one), then the team closest to that
+size. The desk sees the best three with the reason for each. For a team that came together it can press
+"They said no", and that team is not suggested again while the page stays open. Staff can always pick a
+team themselves; "Find someone" also finds walk-ins, and "Walk-in joins them" puts a new walk-in on a
+friend's team.
 - `briefs`: the themes or problem briefs people choose. `near` lists other brief ids, closest first, and
   says where a too-small theme folds and which teams are suggested for merging. `aliases` are other
   spellings found in the export. Leave `briefs` out and `import` makes them from the answers it finds.

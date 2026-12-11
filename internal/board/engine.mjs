@@ -42,28 +42,54 @@ export function status(team, arrived, config, walkins = []) {
   return { id: team.id, present: p, listed: team.members.length, expected: team.expected || 0, low: !team.together && p < config.teamMin, full: p >= config.teamMax };
 }
 
-// Where a walk-in goes (Ryan, 2026-12-11). A team with nobody here is not a team yet: it is chosen
-// only when no team has anyone. Otherwise, in order: a short team (it needs people; one that came
-// together is included, staff ask them first), then a team that stays at or under teamIdeal, then one
-// that stays at or under teamMax. Within each, a team that came together comes after the others, then
-// the walk-in's brief, then the team closest to the size being filled (so teams get finished), then
-// plan order. With config.walkinsToTogether false, a team that came together takes walk-ins only while
-// short. Returns { id, together } or null when every team is full.
-export function placeWalkin(brief, teams, arrived, config, walkins = []) {
+// Where a walk-in goes (Ryan, 2026-12-11). Returns every team that could take them, best first.
+// A team with nobody here is not a team yet: it comes last (early in the day every team is like that).
+// A team's size is who is here, plus, before the merge time, its listed people who have not arrived,
+// since they may still come. Teams at teamMax are left out. Then, in order: a short team (one that came
+// together included: staff ask them first), a team that stays at or under teamIdeal, one that stays at
+// or under teamMax. Within each: teams that came together after the others, the walk-in's brief, a team
+// with no one of the walk-in's role here, the team closest to the size being filled (so teams get
+// finished), then plan order.
+// opts: { role, roleOf: {personId: role}, beforeMerge, skip: [teamId] (teams that said no) }.
+// With config.walkinsToTogether false, a team that came together takes walk-ins only while short.
+export function rankWalkin(brief, teams, arrived, config, walkins = [], opts = {}) {
   const ideal = config.teamIdeal || config.teamMax, toTogether = config.walkinsToTogether !== false;
+  const skip = new Set(opts.skip || []), roleOf = opts.roleOf || {};
   const rows = [];
   teams.forEach((t, i) => {
-    const p = present(t, arrived, walkins);
-    if (p >= config.teamMax) return;
-    const short = p > 0 && p < config.teamMin;
-    if (t.together && !short && !toTogether && p > 0) return;
-    const tier = p === 0 ? 3 : short ? 0 : p + 1 <= ideal ? 1 : 2;
-    const match = brief && (t.brief || '').split(' / ').includes(brief) ? 0 : 1;
-    rows.push({ t, key: [tier, t.together ? 1 : 0, match, p === 0 ? t.members.length : -p, i] });
+    if (skip.has(t.id)) return;
+    const here = present(t, arrived, walkins);
+    const waiting = opts.beforeMerge ? t.members.filter(id => !arrived[id]).length : 0;
+    const size = here + waiting;
+    if (size >= config.teamMax) return;
+    const short = here > 0 && size < config.teamMin;
+    if (t.together && here > 0 && !short && !toTogether) return;
+    const tier = here === 0 ? 3 : short ? 0 : size + 1 <= ideal ? 1 : 2;
+    const match = brief && (t.brief || '').split(' / ').includes(brief);
+    const ids = t.ids || [t.id];
+    const hasRole = !opts.role || t.members.some(id => arrived[id] && roleOf[id] === opts.role) ||
+      walkins.some(w => ids.includes(w.team) && w.role === opts.role);
+    rows.push({ id: t.id, together: !!t.together, here, waiting, size, tier, match: !!match, needsRole: !hasRole,
+      key: [tier, t.together ? 1 : 0, match ? 0 : 1, hasRole ? 1 : 0, here === 0 ? size : -size, i] });
   });
-  if (!rows.length) return null;
   rows.sort((a, b) => { for (let k = 0; k < a.key.length; k++) if (a.key[k] !== b.key[k]) return a.key[k] - b.key[k]; return 0; });
-  return { id: rows[0].t.id, together: !!rows[0].t.together };
+  // Before the merge time every team may be full of people still expected: then count only who is
+  // here, and mark the rows, rather than leave the desk with nowhere to send someone.
+  if (!rows.length && opts.beforeMerge) return rankWalkin(brief, teams, arrived, config, walkins, { ...opts, beforeMerge: false }).map(r => ({ ...r, overbooked: true }));
+  return rows;
+}
+
+// The best team for a walk-in: { id, together }, or null when every team is full.
+export function placeWalkin(brief, teams, arrived, config, walkins = [], opts = {}) {
+  const r = rankWalkin(brief, teams, arrived, config, walkins, opts)[0];
+  return r ? { id: r.id, together: r.together } : null;
+}
+
+// Seats left for walk-ins: teamMax less each team's size (with, before the merge time, the people
+// still expected).
+export function seatsFree(teams, arrived, config, walkins = [], beforeMerge = false) {
+  return teams.reduce((n, t) => n + Math.max(0, config.teamMax - present(t, arrived, walkins) -
+    (beforeMerge ? t.members.filter(id => !arrived[id]).length : 0)), 0);
 }
 
 // Suggest whole-team merges so no team is under teamMin. Returns [{from, into, size}].

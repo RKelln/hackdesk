@@ -12,6 +12,7 @@ type Walkin struct {
 	ID    string `json:"id"`
 	Name  string `json:"name"`
 	Brief string `json:"brief,omitempty"`
+	Role  string `json:"role,omitempty"`
 	Team  string `json:"team"`
 	// Key is chosen by the desk that added them. Two walk-ins with the same name are two people, told
 	// apart by it; a list with no keys falls back to name and team.
@@ -291,33 +292,48 @@ func SuggestMerges(views []View, st *State, cfg model.Config) []Merge {
 	return out
 }
 
-// PlaceWalkin picks a team for someone who was not on the roster; it mirrors placeWalkin in
-// internal/board/engine.mjs. A team with nobody here is chosen only when no team has anyone. Otherwise:
-// a short team (one that came together included: staff ask them first), then a team that stays at or
-// under teamIdeal, then one that stays at or under teamMax. Within each: teams that came together after
-// the others, the walk-in's brief, the team closest to the size being filled, plan order. With
-// walkinsToTogether false, a team that came together takes walk-ins only while short. Teams at teamMax
-// are skipped; it returns "" when every team is full.
-func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config) string {
+// WalkinOpts carries what the desk knows besides the teams: the walk-in's role (optional), each
+// listed person's role, whether the merge time has passed, and teams that said no.
+type WalkinOpts struct {
+	Role        string
+	RoleOf      map[string]string
+	BeforeMerge bool
+	Skip        map[string]bool
+}
+
+// PlaceWalkin picks a team for someone who was not on the roster; it mirrors rankWalkin in
+// internal/board/engine.mjs (see there for the rule). It returns "" when every team is full.
+func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config, o WalkinOpts) string {
 	cfg = cfg.WithDefaults()
 	toTogether := cfg.TogetherTakesWalkins()
-	best, bestKey := "", [5]int{}
+	best, bestKey := "", [6]int{}
 	for i, v := range views {
-		p := Present(v, st)
-		if p >= cfg.TeamMax {
+		if o.Skip[v.ID] {
 			continue
 		}
-		short := p > 0 && p < cfg.TeamMin
-		if v.Together && !short && !toTogether && p > 0 {
+		here := Present(v, st)
+		size := here
+		if o.BeforeMerge {
+			for _, id := range v.Members {
+				if !st.Arrived[id] {
+					size++
+				}
+			}
+		}
+		if size >= cfg.TeamMax {
 			continue
 		}
-		k := [5]int{1, 0, 1, -p, i}
+		short := here > 0 && size < cfg.TeamMin
+		if v.Together && here > 0 && !short && !toTogether {
+			continue
+		}
+		k := [6]int{1, 0, 1, 1, -size, i}
 		switch {
-		case p == 0:
-			k[0], k[3] = 3, len(v.Members)
+		case here == 0:
+			k[0], k[4] = 3, size
 		case short:
 			k[0] = 0
-		case p+1 > cfg.TeamIdeal:
+		case size+1 > cfg.TeamIdeal:
 			k[0] = 2
 		}
 		if v.Together {
@@ -326,14 +342,37 @@ func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config) s
 		if briefLabel != "" && contains(v.Brief, briefLabel) {
 			k[2] = 0
 		}
+		if o.Role != "" && !hasRole(v, st, o) {
+			k[3] = 0
+		}
 		if best == "" || less(k, bestKey) {
 			best, bestKey = v.ID, k
 		}
 	}
+	if best == "" && o.BeforeMerge { // every team full of people still expected: count only who is here
+		o.BeforeMerge = false
+		return PlaceWalkin(briefLabel, views, st, cfg, o)
+	}
 	return best
 }
 
-func less(a, b [5]int) bool {
+func hasRole(v View, st *State, o WalkinOpts) bool {
+	for _, id := range v.Members {
+		if st.Arrived[id] && o.RoleOf[id] == o.Role {
+			return true
+		}
+	}
+	for _, w := range st.Walkins {
+		for _, id := range v.IDs {
+			if w.Team == id && w.Role == o.Role {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func less(a, b [6]int) bool {
 	for i := range a {
 		if a[i] != b[i] {
 			return a[i] < b[i]

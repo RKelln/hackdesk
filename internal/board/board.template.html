@@ -101,8 +101,10 @@
   <strong>Walk-in</strong> (not on the list)
   <div class="walkin"><div class="f"><label for="wn">Name</label><input type="text" id="wn" autocomplete="off"></div>
     <div class="f"><label for="wb">Interest</label><select id="wb"></select></div>
+    <div class="f"><label for="wr">Role (if they have one)</label><select id="wr"></select></div>
     <div class="f"><label for="wt">Joining a team?</label><select id="wt"></select></div>
     <button id="wadd" class="primary">Find a team</button></div>
+  <div class="note">Came with someone already here? Find them above and press "Walk-in joins them". Several walk-ins together: add the first, then choose that team under "Joining a team?" for the others.</div>
   <div id="wres" aria-live="polite"></div>
 </div>
 
@@ -173,13 +175,19 @@ const tLabel = id => { const t = teams.find(t => t.id === id); return t ? t.labe
 const tBrief = id => { const t = teams.find(t => t.id === id); return t && t.brief ? t.brief : ''; };
 const tell = (name, id, said = 'is checked in. Send them to:') => { $('told').innerHTML = `<div class="who">${esc(name)} ${said}</div><div class="big">${esc(tLabel(id))}</div>${tBrief(id) ? '<div class="theme">' + esc(tBrief(id)) + '</div>' : ''}<button class="dismiss" id="told-x" aria-label="Clear this message">Done</button>`; $('told-x').onclick = () => { $('told').innerHTML = ''; }; };
 const finalTeam = id => { for (let i = 0; i < 100 && S.merged[id]; i++) id = S.merged[id]; return id; };
+// Before the merge time (and before any merge is recorded), listed people who have not arrived keep
+// their seats; after it they are treated as not coming. The time is this device's clock.
+const beforeMerge = () => {
+  const m = /^(\d{1,2}):(\d\d)/.exec(config.mergeTime || ''); if (!m || Object.keys(S.merged).length) return false;
+  const d = new Date(); return d.getHours() * 60 + d.getMinutes() < +m[1] * 60 + +m[2];
+};
 
 function render() {
   teams = effTeams();
   const total = roster.length + S.walkins.length;
   const here = Object.keys(S.arrived).filter(k => S.arrived[k]).length + S.walkins.length;
   const views = mergedView(teams, S.merged);
-  const seats = views.reduce((n, v) => n + Math.max(0, config.teamMax - present(v, S.arrived, S.walkins)), 0);
+  const seats = seatsFree(views, S.arrived, config, S.walkins, beforeMerge());
   $('count').textContent = here + ' here of ' + total + ' expected · ' + seats + ' seats free for walk-ins' + (seats < 3 ? ' (running low)' : '') + (Object.keys(S.self || {}).filter(k => S.self[k] && S.arrived[k]).length ? ' · ' + Object.keys(S.self).filter(k => S.self[k] && S.arrived[k]).length + ' on their phone' : '');
   const groups = {};
   for (const t of teams) (groups[finalTeam(t.id)] = groups[finalTeam(t.id)] || []).push(t);
@@ -240,7 +248,11 @@ function search() {
   const loose = !hits.length;
   if (loose) hits = similar($('q').value, roster);
   hits = hits.slice(0, 8);
-  $('hits').innerHTML = (loose && hits.length ? '<div class="note">No exact match. Names that share a word with it:</div>' : '') + (hits.length ? hits.map(p => { const t = teamOf(p.id); return `<div class="row"><span class="hit">${esc(p.name)}</span> <span class="big">${esc(tLabel(finalTeam(t.id)))}</span> ${S.arrived[p.id] ? '<strong>here</strong>' : `<button data-in="${esc(p.id)}">Check in</button>`}</div>`; }).join('') : '<div class="note">No match. Try fewer letters, or add them as a walk-in below.</div>');
+  // Walk-ins are found too (by part of the name), so a friend who arrives later can join them.
+  const walks = S.walkins.filter(w => fold(w.name).includes(q)).slice(0, 4);
+  const join = id => `<button data-join="${esc(finalTeam(id))}">Walk-in joins them</button>`;
+  $('hits').innerHTML = (loose && hits.length ? '<div class="note">No exact match. Names that share a word with it:</div>' : '') + (hits.length || walks.length ? hits.map(p => { const t = teamOf(p.id); return `<div class="row"><span class="hit">${esc(p.name)}</span> <span class="big">${esc(tLabel(finalTeam(t.id)))}</span> ${S.arrived[p.id] ? '<strong>here</strong> ' + join(t.id) : `<button data-in="${esc(p.id)}">Check in</button>`}</div>`; }).join('') + walks.map(w => `<div class="row"><span class="hit">${esc(w.name)} <small>walk-in</small></span> <span class="big">${esc(tLabel(finalTeam(w.team)))}</span> <strong>here</strong> ${join(w.team)}</div>`).join('') : '<div class="note">No match. Try fewer letters, or add them as a walk-in below.</div>');
+  document.querySelectorAll('[data-join]').forEach(b => b.onclick = () => { refreshWt(); $('wt').value = b.dataset.join; $('q').value = ''; search(); $('wres').textContent = 'Type the walk-in\'s name, then press Find a team.'; $('wn').scrollIntoView({ block: 'center' }); $('wn').focus(); });
   document.querySelectorAll('[data-in]').forEach(b => b.onclick = () => { op({ type: 'arrive', id: b.dataset.in }); tell(byId[b.dataset.in].name, finalTeam(teamOf(b.dataset.in).id)); render(); $('q').value = ''; search(); $('q').focus(); });
 }
 
@@ -255,12 +267,21 @@ $('suggest').onclick = () => {
 };
 $('wb').innerHTML = '<option value="">No preference</option>' + [...new Set(teams.flatMap(t => (t.brief || '').split(' / ')).filter(Boolean))].map(b => `<option>${esc(b)}</option>`).join('');
 const refreshWt = () => { $('wt').innerHTML = '<option value="">No, find one for them</option>' + mergedView(teams, S.merged).map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join(''); };
+const roleOf = Object.fromEntries(roster.filter(p => p.note).map(p => [p.id, p.note]));
+$('wr').innerHTML = '<option value="">None or not sure</option>' + [...new Set(roster.map(p => p.note).filter(Boolean))].sort().map(r => `<option>${esc(r)}</option>`).join('');
+// Teams that said no to a walk-in, on this page only (nothing is stored), so they are not suggested
+// again while it stays open. Staff can still choose them under "Joining a team?".
+const saidNo = [];
+const why = r => [r.here === 0 ? 'nobody here yet' : r.here + ' here' + (r.waiting ? ', ' + r.waiting + ' more expected' : ''),
+  r.tier === 0 ? 'short, needs people' : r.tier === 3 ? '' : 'this makes ' + (r.size + 1),
+  r.match ? 'same interest' : '', r.needsRole ? 'no ' + $('wr').value + ' yet' : ''].filter(Boolean).join(' · ');
 $('wadd').onclick = () => {
   const name = $('wn').value.trim(); if (!name) { $('wn').focus(); return; }
-  const pick = $('wt').value ? null : placeWalkin($('wb').value, mergedView(teams, S.merged), S.arrived, config, S.walkins);
-  const tid = $('wt').value || (pick && pick.id);
-  const ask = pick && pick.together ? ` <div class="note">${esc(tLabel(finalTeam(tid)))} came together: ask them before adding someone. If they say no, pick another team above.</div>` : '';
-  if (!tid) { $('wres').textContent = 'Every team is full. Ask a team builder.'; return; }
+  const brief = $('wb').value, role = $('wr').value;
+  const views = mergedView(teams, S.merged);
+  const ranked = $('wt').value ? [] : rankWalkin(brief, views, S.arrived, config, S.walkins, { role, roleOf, beforeMerge: beforeMerge(), skip: saidNo });
+  const choices = $('wt').value ? [{ id: $('wt').value, chosen: true }] : ranked.slice(0, 3);
+  if (!choices.length) { $('wres').textContent = 'Every team is full' + (saidNo.length ? ' or said no' : '') + '. Ask a team builder.'; return; }
   // Someone registered may have this name and not be ticked yet: offer them first. A walk-in is always
   // a new person, so if it is someone else with the same name, carry on.
   // Not only the exact name: they may be listed as "Cy" and give "Cy Smith" at the desk.
@@ -269,9 +290,12 @@ $('wadd').onclick = () => {
   const exact = same.length > 0;
   if (!exact) same = similar(name, waiting).slice(0, 8);
   const hint = same.length ? `<div class="note"><strong>${exact ? 'A registered person has this name:' : 'Is it one of these registered people? They share a word with that name:'}</strong> ` + same.map(p => `${esc(p.name)} (${esc(tLabel(finalTeam(teamOf(p.id).id)))}) <button data-that="${esc(p.id)}">That is them: check in</button>`).join(' ') + ` If it is someone else, carry on.</div>` : '';
-  $('wres').innerHTML = `${hint}${esc(name)} → <span class="big">${esc(tLabel(finalTeam(tid)))}</span> <button id="wok">Add them</button>${ask}`;
+  const rows = choices.map((r, k) => `<div class="row"><button data-add="${esc(r.id)}" class="${k === 0 ? 'primary' : ''}">Add to ${esc(tLabel(finalTeam(r.id)))}</button> <small>${r.chosen ? 'the team you chose' : esc(why(r))}</small>${r.together ? ` <span class="note">came together: ask them first</span> <button data-no="${esc(r.id)}">They said no</button>` : ''}</div>`).join('');
+  const over = choices.some(r => r.overbooked) ? '<div class="note">Every team is full if all their registered people come. These count only who is here now.</div>' : '';
+  $('wres').innerHTML = `${hint}<div><strong>${esc(name)}</strong>${choices.length > 1 ? ': best first' : ''}</div>${over}${rows}`;
   document.querySelectorAll('[data-that]').forEach(b => b.onclick = () => { op({ type: 'arrive', id: b.dataset.that }); tell(byId[b.dataset.that].name, finalTeam(teamOf(b.dataset.that).id)); $('wn').value = ''; $('wres').textContent = 'Checked in.'; render(); });
-  $('wok').onclick = () => { op({ type: 'walkin', key: rand(), name, brief: $('wb').value, team: tid }); $('wn').value = ''; $('wres').textContent = 'Added.'; tell(name, finalTeam(tid)); render(); };
+  document.querySelectorAll('[data-add]').forEach(b => b.onclick = () => { const tid = b.dataset.add; op({ type: 'walkin', key: rand(), name, brief, role, team: tid }); $('wn').value = ''; $('wr').value = ''; $('wt').value = ''; $('wres').textContent = 'Added.'; tell(name, finalTeam(tid)); render(); });
+  document.querySelectorAll('[data-no]').forEach(b => b.onclick = () => { saidNo.push(b.dataset.no); $('wadd').onclick(); });
 };
 $('copy').onclick = async () => {
   const ids = Object.keys(S.arrived).filter(k => S.arrived[k]).sort();
@@ -319,12 +343,12 @@ render();
 // is down.
 const clone = o => JSON.parse(JSON.stringify(o));
 // What matters about a state, in one fixed order, so two states that mean the same compare equal.
-const canon = s => JSON.stringify([Object.keys(s.arrived).filter(k => s.arrived[k]).sort(), s.walkins.map(w => [w.key, w.name, w.team, w.brief || '']).sort(), Object.keys(s.merged).sort().map(k => [k, s.merged[k]]), Object.keys(s.self || {}).filter(k => s.self[k]).sort(), Object.keys(s.moved || {}).sort().map(k => [k, s.moved[k]]), s.newteams || []]);
+const canon = s => JSON.stringify([Object.keys(s.arrived).filter(k => s.arrived[k]).sort(), s.walkins.map(w => [w.key, w.name, w.team, w.brief || '', w.role || '']).sort(), Object.keys(s.merged).sort().map(k => [k, s.merged[k]]), Object.keys(s.self || {}).filter(k => s.self[k]).sort(), Object.keys(s.moved || {}).sort().map(k => [k, s.moved[k]]), s.newteams || []]);
 const net = ok => { $('net').textContent = ok ? 'Shared with the other desks' : 'No connection: your ticks are kept here and will send when it is back'; };
 function applyEv(st, e) {
   if (e.type === 'arrive') st.arrived[e.id] = true;
   else if (e.type === 'unarrive') { delete st.arrived[e.id]; if (st.self) delete st.self[e.id]; }
-  else if (e.type === 'walkin') { if (!st.walkins.some(w => w.key === e.key)) st.walkins.push({ id: 'n' + e.key, key: e.key, name: e.name, brief: e.brief || '', team: e.team }); }
+  else if (e.type === 'walkin') { if (!st.walkins.some(w => w.key === e.key)) st.walkins.push({ id: 'n' + e.key, key: e.key, name: e.name, brief: e.brief || '', role: e.role || '', team: e.team }); }
   else if (e.type === 'move') {
     st.moved = st.moved || {}; st.newteams = st.newteams || [];
     if (/^x_/.test(e.team) && !st.newteams.includes(e.team)) st.newteams.push(e.team);

@@ -81,15 +81,15 @@ func TestNobodyArrivedDoesNotCrash(t *testing.T) {
 func TestWalkinPlacement(t *testing.T) {
 	v := views(three(), nil)
 	st := here("a", "b", "e", "f", "g", "h")
-	if got := PlaceWalkin("Privacy", v, st, cfg); got != "t1" {
+	if got := PlaceWalkin("Privacy", v, st, cfg, WalkinOpts{}); got != "t1" {
 		t.Fatalf("privacy walk-in went to %s", got)
 	}
-	if got := PlaceWalkin("Nothing", v, st, cfg); got != "t1" { // the short team, never the empty t3
+	if got := PlaceWalkin("Nothing", v, st, cfg, WalkinOpts{}); got != "t1" { // the short team, never the empty t3
 		t.Fatalf("no-brief walk-in went to %s", got)
 	}
 	full := here("e", "f", "g", "h")
 	full.Walkins = []Walkin{{ID: "w1", Team: "t2"}, {ID: "w2", Team: "t2"}}
-	if got := PlaceWalkin("Access", v, full, cfg); got == "t2" {
+	if got := PlaceWalkin("Access", v, full, cfg, WalkinOpts{}); got == "t2" {
 		t.Fatal("a full team was chosen")
 	}
 }
@@ -103,26 +103,59 @@ func TestWalkinRules(t *testing.T) {
 		{ID: "t4", Brief: "Access", Members: []string{"d1"}, Together: true},
 	}
 	v := views(ts, nil)
-	if got := PlaceWalkin("", v, NewState(), cfg); got != "t2" { // nobody anywhere: the empty team with most room
+	if got := PlaceWalkin("", v, NewState(), cfg, WalkinOpts{BeforeMerge: true}); got != "t2" { // nobody anywhere: the empty team with most room
 		t.Fatalf("all empty: %s", got)
 	}
 	// t1 has 5 (ideal), t2 has 4, t3 (together) has 4, t4 (together) nobody: emptied out
 	st := here("a1", "a2", "a3", "a4", "a5", "b1", "b2", "b3", "b4", "c1", "c2", "c3", "c4")
-	if got := PlaceWalkin("Privacy", v, st, cfg); got != "t2" { // to ideal first, before a together team or a match
+	if got := PlaceWalkin("Privacy", v, st, cfg, WalkinOpts{}); got != "t2" { // to ideal first, before a together team or a match
 		t.Fatalf("to ideal: %s", got)
 	}
-	st.Walkins = []Walkin{{ID: "w1", Team: "t2"}}        // t2 now at ideal
-	if got := PlaceWalkin("", v, st, cfg); got != "t3" { // the together team is the only one under ideal: ask them
+	st.Walkins = []Walkin{{ID: "w1", Team: "t2"}}                      // t2 now at ideal
+	if got := PlaceWalkin("", v, st, cfg, WalkinOpts{}); got != "t3" { // the together team is the only one under ideal: ask them
 		t.Fatalf("together to ideal: %s", got)
 	}
 	off := cfg
 	off.WalkinsToTogether = &no
-	if got := PlaceWalkin("", v, st, off); got != "t1" { // not together teams: the closest to full, under max
+	if got := PlaceWalkin("", v, st, off, WalkinOpts{}); got != "t1" { // not together teams: the closest to full, under max
 		t.Fatalf("option off: %s", got)
 	}
 	short := here("a1", "a2", "a3", "a4", "a5", "b1", "b2", "b3", "b4", "c1", "c2", "c3")
-	if got := PlaceWalkin("Access", v, short, off); got != "t3" { // a short together team is always topped up
+	if got := PlaceWalkin("Access", v, short, off, WalkinOpts{}); got != "t3" { // a short together team is always topped up
 		t.Fatalf("short together: %s", got)
+	}
+}
+
+func TestWalkinWaitsForListedPeopleRolesAndNo(t *testing.T) {
+	ts := []model.Team{
+		{ID: "t1", Brief: "Privacy", Members: []string{"a1", "a2", "a3", "a4", "a5"}},
+		{ID: "t2", Brief: "Privacy", Members: []string{"b1", "b2", "b3", "b4"}},
+		{ID: "t3", Brief: "Privacy", Members: []string{"c1", "c2", "c3", "c4"}},
+	}
+	v := views(ts, nil)
+	// 4 here in each team; t1 also has 1 on the way.
+	st := here("a1", "a2", "a3", "a4", "b1", "b2", "b3", "b4", "c1", "c2", "c3", "c4")
+	if got := PlaceWalkin("", v, st, cfg, WalkinOpts{}); got != "t1" { // after the merge time: no-shows free seats
+		t.Fatalf("after merge: %s", got)
+	}
+	if got := PlaceWalkin("", v, st, cfg, WalkinOpts{BeforeMerge: true}); got != "t2" { // t1 and t3 keep a seat
+		t.Fatalf("before merge: %s", got)
+	}
+	roles := map[string]string{"a1": "Designer", "b1": "Designer"}
+	if got := PlaceWalkin("", v, st, cfg, WalkinOpts{Role: "Designer", RoleOf: roles}); got != "t3" { // no designer there yet
+		t.Fatalf("role: %s", got)
+	}
+	all := here("a1", "b1", "c1")
+	if got := PlaceWalkin("", views([]model.Team{{ID: "t1", Members: []string{"a1", "a2", "a3", "a4", "a5", "a6"}}}, nil), all, cfg, WalkinOpts{BeforeMerge: true}); got != "t1" {
+		t.Fatalf("every team full of expected people: want a fallback, got %q", got)
+	}
+	withW := here("a1", "a2", "a3", "a4", "b1", "b2", "b3", "b4", "c1", "c2", "c3", "c4")
+	withW.Walkins = []Walkin{{ID: "w", Team: "t2", Role: "Designer"}, {ID: "x", Team: "t1"}, {ID: "y", Team: "t3"}}
+	if got := PlaceWalkin("", v, withW, cfg, WalkinOpts{Role: "Designer", RoleOf: map[string]string{"a1": "Designer"}}); got != "t3" { // a walk-in's role counts
+		t.Fatalf("walk-in role: %s", got)
+	}
+	if got := PlaceWalkin("", v, st, cfg, WalkinOpts{Skip: map[string]bool{"t1": true}}); got != "t2" {
+		t.Fatalf("a team that said no was chosen: %s", got)
 	}
 }
 
