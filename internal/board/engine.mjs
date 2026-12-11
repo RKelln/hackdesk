@@ -42,14 +42,28 @@ export function status(team, arrived, config, walkins = []) {
   return { id: team.id, present: p, listed: team.members.length, expected: team.expected || 0, low: !team.together && p < config.teamMin, full: p >= config.teamMax };
 }
 
-// Walk-in goes to a team of their brief with room; otherwise any team with room.
-// Low teams come first (they need people), then the team with the fewest present.
+// Where a walk-in goes (Ryan, 2026-12-11). A team with nobody here is not a team yet: it is chosen
+// only when no team has anyone. Otherwise, in order: a short team (it needs people; one that came
+// together is included, staff ask them first), then a team that stays at or under teamIdeal, then one
+// that stays at or under teamMax. Within each, a team that came together comes after the others, then
+// the walk-in's brief, then the team closest to the size being filled (so teams get finished), then
+// plan order. With config.walkinsToTogether false, a team that came together takes walk-ins only while
+// short. Returns { id, together } or null when every team is full.
 export function placeWalkin(brief, teams, arrived, config, walkins = []) {
-  const rows = teams.map((t, i) => ({ t, i, s: status(t, arrived, config, walkins) })).filter(r => !r.s.full);
+  const ideal = config.teamIdeal || config.teamMax, toTogether = config.walkinsToTogether !== false;
+  const rows = [];
+  teams.forEach((t, i) => {
+    const p = present(t, arrived, walkins);
+    if (p >= config.teamMax) return;
+    const short = p > 0 && p < config.teamMin;
+    if (t.together && !short && !toTogether && p > 0) return;
+    const tier = p === 0 ? 3 : short ? 0 : p + 1 <= ideal ? 1 : 2;
+    const match = brief && (t.brief || '').split(' / ').includes(brief) ? 0 : 1;
+    rows.push({ t, key: [tier, t.together ? 1 : 0, match, p === 0 ? t.members.length : -p, i] });
+  });
   if (!rows.length) return null;
-  const rank = r => [brief && (r.t.brief || '').split(' / ').includes(brief) ? 0 : 1, r.s.low ? 0 : 1, r.s.present, r.i];
-  rows.sort((a, b) => { const x = rank(a), y = rank(b); for (let k = 0; k < x.length; k++) if (x[k] !== y[k]) return x[k] - y[k]; return 0; });
-  return rows[0].t.id;
+  rows.sort((a, b) => { for (let k = 0; k < a.key.length; k++) if (a.key[k] !== b.key[k]) return a.key[k] - b.key[k]; return 0; });
+  return { id: rows[0].t.id, together: !!rows[0].t.together };
 }
 
 // Suggest whole-team merges so no team is under teamMin. Returns [{from, into, size}].

@@ -118,7 +118,7 @@ func Payload(people []model.Person, teams []model.Team, cfg model.Config) ([]byt
 	}
 	data, _ := json.Marshal(map[string]any{
 		"title": cfg.Title, "key": hex.EncodeToString(sum.Sum(nil))[:8],
-		"config": map[string]int{"teamMin": cfg.TeamMin, "teamMax": cfg.TeamMax},
+		"config": map[string]any{"teamMin": cfg.TeamMin, "teamIdeal": cfg.TeamIdeal, "teamMax": cfg.TeamMax, "walkinsToTogether": cfg.TogetherTakesWalkins()},
 		"roster": roster, "teams": teams,
 	})
 	return data, nil

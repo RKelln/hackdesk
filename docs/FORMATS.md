@@ -24,6 +24,15 @@ hackdesk does not assume your form. You can (a) point `hackdesk import` at an ex
 - `teamIdeal` (default 5): the size to aim for. `teamMax` (default 6): the largest planned team.
 - `walkInReserve` (default 1): seats to keep free in each team when there is a choice, so people who turn
   up unregistered have somewhere to go. 0 fills teams to the maximum. It never pushes a team below `teamMin`.
+- `walkinsToTogether` (default true): whether the board may suggest a walk-in for a team that came
+  together once it has `teamMin` here. The board then tells staff to ask the team first. False: such a
+  team takes walk-ins only while it is short.
+
+Where the board suggests a walk-in goes: never a team with nobody here, unless no team has anyone yet.
+First a short team (one that came together included), then a team that stays at or under `teamIdeal`,
+then one that stays at or under `teamMax`. Within each step, teams that came together come after the
+others, then teams of the walk-in's brief, then the team closest to that size. Staff can always pick a
+team themselves instead.
 - `briefs`: the themes or problem briefs people choose. `near` lists other brief ids, closest first, and
   says where a too-small theme folds and which teams are suggested for merging. `aliases` are other
   spellings found in the export. Leave `briefs` out and `import` makes them from the answers it finds.

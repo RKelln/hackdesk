@@ -194,7 +194,7 @@ function render() {
       ...t.members.map(id => { const p = byId[id], extra = [S.self && S.self[id] && S.arrived[id] ? 'checked in on their phone' : '', p.note, p.brief && !(t.brief || '').includes(p.brief) ? p.brief : '', S.moved && S.moved[id] && origOf[id] !== S.moved[id] ? 'moved from ' + tLabel(origOf[id]) : ''].filter(Boolean).join(' · '); return `<label class="m ${S.arrived[id] ? 'here' : ''}"><input type="checkbox" data-id="${esc(id)}" ${S.arrived[id] ? 'checked' : ''}><span class="n">${esc(p.name)} ${extra ? '<small>' + esc(extra) + '</small>' : ''}</span><button class="mv" data-mv="${esc(id)}" aria-label="Move ${esc(p.name)} to another team">Move</button></label>`; }),
       ...S.walkins.filter(w => w.team === t.id).map(w => `<label class="m here"><input type="checkbox" checked disabled><span class="n">${esc(w.name)} <small>walk-in</small></span><button class="mv" data-mvw="${esc(w.key || '')}" aria-label="Move ${esc(w.name)} to another team">Move</button></label>`)
     ]).join('');
-    return `<section class="team ${low ? 'low' : 'ok'}" aria-label="${esc(title)}"><h2><span>${esc(title)}</span><span class="tag ${low ? 'low' : 'ok'}">${size} here${listed === 0 ? ' · empty, table is free' : low ? ' · needs ' + (config.teamMin - size) + ' more' : together && size < config.teamMin ? ' · came together, any size is fine' : ''}</span></h2>
+    return `<section class="team ${low ? 'low' : 'ok'}" aria-label="${esc(title)}"><h2><span>${esc(title)}</span><span class="tag ${low ? 'low' : 'ok'}">${size} here${listed === 0 ? ' · empty, table is free' : low ? ' · needs ' + (config.teamMin - size) + ' more' : together && size > 0 && size < config.teamMin ? ' · came together; could take ' + (config.teamMin - size) + ' more walk-in' + (config.teamMin - size > 1 ? 's' : '') + ' (ask them)' : ''}</span></h2>
       <div class="brief">${esc(parts.map(t => t.brief).filter(Boolean).join(' / ') || 'No interest given')}${exp ? ' · ' + exp + ' named but not on the list' : ''}</div>${rows}</section>`;
   }).join('');
   document.querySelectorAll('#teams button[data-mv]').forEach(b => b.onclick = e => { e.preventDefault(); openMove({ id: b.dataset.mv }); });
@@ -257,7 +257,9 @@ $('wb').innerHTML = '<option value="">No preference</option>' + [...new Set(team
 const refreshWt = () => { $('wt').innerHTML = '<option value="">No, find one for them</option>' + mergedView(teams, S.merged).map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join(''); };
 $('wadd').onclick = () => {
   const name = $('wn').value.trim(); if (!name) { $('wn').focus(); return; }
-  const tid = $('wt').value || placeWalkin($('wb').value, mergedView(teams, S.merged), S.arrived, config, S.walkins);
+  const pick = $('wt').value ? null : placeWalkin($('wb').value, mergedView(teams, S.merged), S.arrived, config, S.walkins);
+  const tid = $('wt').value || (pick && pick.id);
+  const ask = pick && pick.together ? ` <div class="note">${esc(tLabel(finalTeam(tid)))} came together: ask them before adding someone. If they say no, pick another team above.</div>` : '';
   if (!tid) { $('wres').textContent = 'Every team is full. Ask a team builder.'; return; }
   // Someone registered may have this name and not be ticked yet: offer them first. A walk-in is always
   // a new person, so if it is someone else with the same name, carry on.
@@ -267,7 +269,7 @@ $('wadd').onclick = () => {
   const exact = same.length > 0;
   if (!exact) same = similar(name, waiting).slice(0, 8);
   const hint = same.length ? `<div class="note"><strong>${exact ? 'A registered person has this name:' : 'Is it one of these registered people? They share a word with that name:'}</strong> ` + same.map(p => `${esc(p.name)} (${esc(tLabel(finalTeam(teamOf(p.id).id)))}) <button data-that="${esc(p.id)}">That is them: check in</button>`).join(' ') + ` If it is someone else, carry on.</div>` : '';
-  $('wres').innerHTML = `${hint}${esc(name)} → <span class="big">${esc(tLabel(finalTeam(tid)))}</span> <button id="wok">Add them</button>`;
+  $('wres').innerHTML = `${hint}${esc(name)} → <span class="big">${esc(tLabel(finalTeam(tid)))}</span> <button id="wok">Add them</button>${ask}`;
   document.querySelectorAll('[data-that]').forEach(b => b.onclick = () => { op({ type: 'arrive', id: b.dataset.that }); tell(byId[b.dataset.that].name, finalTeam(teamOf(b.dataset.that).id)); $('wn').value = ''; $('wres').textContent = 'Checked in.'; render(); });
   $('wok').onclick = () => { op({ type: 'walkin', key: rand(), name, brief: $('wb').value, team: tid }); $('wn').value = ''; $('wres').textContent = 'Added.'; tell(name, finalTeam(tid)); render(); };
 };

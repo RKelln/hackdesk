@@ -291,21 +291,40 @@ func SuggestMerges(views []View, st *State, cfg model.Config) []Merge {
 	return out
 }
 
-// PlaceWalkin picks a team for someone who was not on the roster: their brief first (by label
-// match on the team's brief), short teams first, then the fewest people. Teams at teamMax are
-// skipped. It returns "" when every team is full.
+// PlaceWalkin picks a team for someone who was not on the roster; it mirrors placeWalkin in
+// internal/board/engine.mjs. A team with nobody here is chosen only when no team has anyone. Otherwise:
+// a short team (one that came together included: staff ask them first), then a team that stays at or
+// under teamIdeal, then one that stays at or under teamMax. Within each: teams that came together after
+// the others, the walk-in's brief, the team closest to the size being filled, plan order. With
+// walkinsToTogether false, a team that came together takes walk-ins only while short. Teams at teamMax
+// are skipped; it returns "" when every team is full.
 func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config) string {
-	best, bestKey := "", [3]int{}
+	cfg = cfg.WithDefaults()
+	toTogether := cfg.TogetherTakesWalkins()
+	best, bestKey := "", [5]int{}
 	for i, v := range views {
-		if Full(v, st, cfg) {
+		p := Present(v, st)
+		if p >= cfg.TeamMax {
 			continue
 		}
-		k := [3]int{1, 1, Present(v, st)*1000 + i}
-		if briefLabel != "" && contains(v.Brief, briefLabel) {
-			k[0] = 0
+		short := p > 0 && p < cfg.TeamMin
+		if v.Together && !short && !toTogether && p > 0 {
+			continue
 		}
-		if Low(v, st, cfg) {
-			k[1] = 0
+		k := [5]int{1, 0, 1, -p, i}
+		switch {
+		case p == 0:
+			k[0], k[3] = 3, len(v.Members)
+		case short:
+			k[0] = 0
+		case p+1 > cfg.TeamIdeal:
+			k[0] = 2
+		}
+		if v.Together {
+			k[1] = 1
+		}
+		if briefLabel != "" && contains(v.Brief, briefLabel) {
+			k[2] = 0
 		}
 		if best == "" || less(k, bestKey) {
 			best, bestKey = v.ID, k
@@ -314,7 +333,7 @@ func PlaceWalkin(briefLabel string, views []View, st *State, cfg model.Config) s
 	return best
 }
 
-func less(a, b [3]int) bool {
+func less(a, b [5]int) bool {
 	for i := range a {
 		if a[i] != b[i] {
 			return a[i] < b[i]

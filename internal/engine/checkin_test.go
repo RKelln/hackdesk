@@ -84,13 +84,45 @@ func TestWalkinPlacement(t *testing.T) {
 	if got := PlaceWalkin("Privacy", v, st, cfg); got != "t1" {
 		t.Fatalf("privacy walk-in went to %s", got)
 	}
-	if got := PlaceWalkin("Nothing", v, st, cfg); got != "t3" { // low teams first, then fewest
+	if got := PlaceWalkin("Nothing", v, st, cfg); got != "t1" { // the short team, never the empty t3
 		t.Fatalf("no-brief walk-in went to %s", got)
 	}
 	full := here("e", "f", "g", "h")
 	full.Walkins = []Walkin{{ID: "w1", Team: "t2"}, {ID: "w2", Team: "t2"}}
 	if got := PlaceWalkin("Access", v, full, cfg); got == "t2" {
 		t.Fatal("a full team was chosen")
+	}
+}
+
+func TestWalkinRules(t *testing.T) {
+	no := false
+	ts := []model.Team{
+		{ID: "t1", Brief: "Privacy", Members: []string{"a1", "a2", "a3", "a4", "a5"}},
+		{ID: "t2", Brief: "Access", Members: []string{"b1", "b2", "b3", "b4"}},
+		{ID: "t3", Brief: "Privacy", Members: []string{"c1", "c2", "c3", "c4"}, Together: true},
+		{ID: "t4", Brief: "Access", Members: []string{"d1"}, Together: true},
+	}
+	v := views(ts, nil)
+	if got := PlaceWalkin("", v, NewState(), cfg); got != "t2" { // nobody anywhere: the empty team with most room
+		t.Fatalf("all empty: %s", got)
+	}
+	// t1 has 5 (ideal), t2 has 4, t3 (together) has 4, t4 (together) nobody: emptied out
+	st := here("a1", "a2", "a3", "a4", "a5", "b1", "b2", "b3", "b4", "c1", "c2", "c3", "c4")
+	if got := PlaceWalkin("Privacy", v, st, cfg); got != "t2" { // to ideal first, before a together team or a match
+		t.Fatalf("to ideal: %s", got)
+	}
+	st.Walkins = []Walkin{{ID: "w1", Team: "t2"}}        // t2 now at ideal
+	if got := PlaceWalkin("", v, st, cfg); got != "t3" { // the together team is the only one under ideal: ask them
+		t.Fatalf("together to ideal: %s", got)
+	}
+	off := cfg
+	off.WalkinsToTogether = &no
+	if got := PlaceWalkin("", v, st, off); got != "t1" { // not together teams: the closest to full, under max
+		t.Fatalf("option off: %s", got)
+	}
+	short := here("a1", "a2", "a3", "a4", "a5", "b1", "b2", "b3", "b4", "c1", "c2", "c3")
+	if got := PlaceWalkin("Access", v, short, off); got != "t3" { // a short together team is always topped up
+		t.Fatalf("short together: %s", got)
 	}
 }
 

@@ -39,9 +39,18 @@ type Config struct {
 	// WalkInReserve is how many seats to leave open in each team when there is a choice, so
 	// people who turn up without registering have somewhere to go. A team at the maximum cannot take
 	// a walk-in. Leave it out for the default of 1; set 0 to fill teams to the maximum.
-	WalkInReserve *int    `json:"walkInReserve,omitempty"`
-	MergeTime     string  `json:"mergeTime,omitempty"`
-	Briefs        []Brief `json:"briefs"`
+	WalkInReserve *int   `json:"walkInReserve,omitempty"`
+	MergeTime     string `json:"mergeTime,omitempty"`
+	// WalkinsToTogether says whether a walk-in may be suggested for a team that came together once it
+	// has teamMin here. Leave it out for true: staff are told to ask the team first. A team that came
+	// together and is short is always topped up.
+	WalkinsToTogether *bool   `json:"walkinsToTogether,omitempty"`
+	Briefs            []Brief `json:"briefs"`
+}
+
+// TogetherTakesWalkins reports WalkinsToTogether, true when left out.
+func (c Config) TogetherTakesWalkins() bool {
+	return c.WalkinsToTogether == nil || *c.WalkinsToTogether
 }
 
 // WithDefaults fills in sizes left out.
