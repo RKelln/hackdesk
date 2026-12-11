@@ -61,6 +61,24 @@ with sync_playwright() as p:
     assert here(pg) == before + 2, (here(pg), before)
     pg.fill("#wn", same); pg.click("#wadd"); pg.locator("[data-that]").first.click()   # now it is them
     assert here(pg) == before + 3 and "Checked in" in pg.inner_text("#wres")
+    # more words than the roster has: "Cy Smith" at the desk for someone listed as "Cy". Find someone falls
+    # back to whole words, and the walk-in step offers them, so the desk does not add them twice
+    cb = pg.locator('#teams .team input[data-id]:not(:checked)').first
+    name = cb.locator("xpath=..").locator(".n").evaluate("e => e.firstChild.textContent.trim()")
+    longer = name.split()[0] + " Qzxwv"
+    pg.fill("#q", longer)
+    hits = pg.inner_text("#hits")
+    assert "No exact match" in hits and name in hits, hits
+    pg.fill("#q", name.split()[-1].upper())            # part of a name, any case
+    assert name in pg.inner_text("#hits"), pg.inner_text("#hits")
+    pg.fill("#q", "Qzxwv Vwxzq")
+    assert "No match" in pg.inner_text("#hits"), pg.inner_text("#hits")
+    pg.fill("#q", "")
+    before = here(pg)
+    pg.fill("#wn", longer); pg.click("#wadd")
+    assert "share a word" in pg.inner_text("#wres") and name in pg.inner_text("#wres"), pg.inner_text("#wres")
+    pg.locator("[data-that]").filter(has_text="That is them").first.click()
+    assert here(pg) == before + 1 and "Checked in" in pg.inner_text("#wres")
     if shot:
         pg.screenshot(path=shot, full_page=True)
     b.close()

@@ -15,6 +15,9 @@ The order of work, with what each step is for.
 6. **Tell people their team** however you already do (your site, email).
 7. **Check-in day.** Wipe any test data first (`hackdesk wipe`). Run `hackdesk serve` (several desks) or hand out the encrypted board (one desk).
    At the merge time press "Who should merge?": short teams are suggested to join a neighbour whole.
+   "Find someone" matches any part of a name and lists everyone who fits, so staff pick; if nothing
+   fits, it lists people who share a whole word with what was typed ("Cy Smith" finds someone listed as
+   "Cy"). The walk-in step offers the same people before it adds anyone, so nobody is added twice.
    Walk-ins get the team with room and the right theme. If one person needs to change teams, press
    **Move** beside their name.
    Do not import or plan again once check-in has started: ids would change.
